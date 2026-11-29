@@ -42,13 +42,8 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 
 ## Caveats
 
-- **The patch reverts when Antigravity updates.**
-  The new version runs as Antigravity ships it until the window reloads, and a notification offers that reload.
-- **The secondary side bar takes VS Code 1.106 or later.**
-  On an older VS Code, or a fork built on one, the setting does nothing.
-- **Where you drag Antigravity wins over the setting.**
-  Choosing Reset Location in its context menu hands the placement back.
-- **The selection goes with every message while it stays selected.**
-  Clear the selection, or delete its comment in the chat, to send a message without it.
-- **Uninstalling this extension restores Antigravity once VS Code restarts.**
-  Disabling it leaves Antigravity patched, so turn the settings off first.
+- An Antigravity update runs as shipped until the next window reload, which a notification offers.
+- `secondarySideBar` needs VS Code 1.106 or later.
+- Dragging Antigravity elsewhere overrides `secondarySideBar` until you choose Reset Location in its context menu.
+- With `attachSelection`, a selection goes with every message until you clear it or delete its comment in the chat.
+- Uninstalling restores Antigravity after a VS Code restart, but disabling leaves it patched.
