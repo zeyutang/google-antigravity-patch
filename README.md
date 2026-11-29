@@ -5,7 +5,7 @@
 [![Open VSX](https://img.shields.io/open-vsx/v/zeyutang/google-antigravity-patch?label=Open%20VSX)](https://open-vsx.org/extension/zeyutang/google-antigravity-patch)
 [![Open VSX downloads](https://img.shields.io/open-vsx/dt/zeyutang/google-antigravity-patch)](https://open-vsx.org/extension/zeyutang/google-antigravity-patch)
 
-Patch the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=google.google-antigravity) extension for VS Code to show its interface as a tab in the secondary side bar.
+Patch the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=google.google-antigravity) extension for VS Code with settings that change its native behavior, such as moving its interface to a tab in the secondary side bar.
 
 ## What This Extension Patches
 
