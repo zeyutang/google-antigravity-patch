@@ -34,10 +34,10 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 
 ### Get Antigravity Patched
 
-- Turn on `antigravityPatch.secondarySideBar` in VS Code Settings, then click **Reload Window** in the notification that follows.
+- Turn on `antigravityPatch.secondarySideBar` in VS Code Settings, then click Reload Window in the notification that follows.
   Turning it off and reloading puts Antigravity back in the primary side bar.
 - Turn on `antigravityPatch.attachSelection` the same way, and whatever you select in the editor goes with your next message to Antigravity, with no shortcut.
-  The chat shows it as a pending comment on the selected lines, as the gutter **+** would.
+  The chat shows it as a pending comment on the selected lines, as the gutter's + button would.
 - Turn on `antigravityPatch.commentsFollowConversation` the same way, and the comments you leave in the editor move to whichever conversation the chat shows, so they go with your next message wherever you send it.
 
 ## Caveats
@@ -47,7 +47,7 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 - **The secondary side bar takes VS Code 1.106 or later.**
   On an older VS Code, or a fork built on one, the setting does nothing.
 - **Where you drag Antigravity wins over the setting.**
-  **Reset Location** in its context menu hands the placement back.
+  Choosing Reset Location in its context menu hands the placement back.
 - **The selection goes with every message while it stays selected.**
   Clear the selection, or delete its comment in the chat, to send a message without it.
 - **Uninstalling this extension restores Antigravity once VS Code restarts.**
