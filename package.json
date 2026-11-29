@@ -50,6 +50,12 @@
           "default": false,
           "scope": "application",
           "markdownDescription": "Attach the lines selected in the editor to Antigravity's next chat message, as a comment on them, with no shortcut, from the next window reload. Off = native."
+        },
+        "antigravityPatch.commentsFollowConversation": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Move the comments you leave in the editor (gutter **+** or **Comment for Antigravity**) to whichever conversation the chat shows, so they go with its next message, from the next window reload. Off = native: they stay with the conversation shown when you left them."
         }
       }
     }

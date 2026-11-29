@@ -1,17 +1,18 @@
-// The hook that hands this extension Antigravity's running host object.
+// The hook that hands this extension Antigravity's running comment manager.
 //
-// Antigravity keeps its chat views behind one object of its host code, an
-// ExtensionApiImpl, and gives other extensions no handle on it. The hook
-// stores that object, as its constructor starts, in a global slot that
-// selection.ts reads. It stores a reference and nothing more, so Antigravity
-// runs exactly as before.
+// Antigravity keeps the comments left in the editor in one object of its host
+// code, a CommentsManager, built with the object that talks to the chat's
+// views, and gives other extensions no handle on either. The hook stores the
+// manager, as its constructor starts, in a global slot that chat.ts reads. It
+// stores a reference and nothing more, so Antigravity runs exactly as before.
 //
 // No vscode import, so the uninstall hook can use it from plain Node.
 
-export const API_SLOT = "antigravityPatch.extensionApi";
+export const API_SLOT = "antigravityPatch.commentsManager";
 
 // The patched constructor opens with the marked statement, which comes off
-// whole and leaves Antigravity's own bytes behind it.
+// whole and leaves Antigravity's own bytes behind it. The same markers held
+// the hook of 0.0.2, on another class, so a pass strips that one too.
 const OPEN = "/*gap:api*/";
 const CLOSE = "/*gap:apiEnd*/";
 const FRAGMENTS = /\/\*gap:api\*\/[\s\S]*?\/\*gap:apiEnd\*\//g;
@@ -19,8 +20,8 @@ const HOOK = `${OPEN}globalThis[Symbol.for(${JSON.stringify(API_SLOT)})]=this;${
 
 // Found from the class's own name, which the minifier keeps, rather than from
 // the statements its constructor happens to start with.
-const CLASS = ".ExtensionApiImpl=class{";
-const CONSTRUCTOR = /constructor\([\w$]*\)\{/g;
+export const CLASS = ".CommentsManager=class{";
+const CONSTRUCTOR = /constructor\([^)]*\)\{/g;
 
 // Just inside the class's constructor body, or undefined when the class is
 // not declared exactly once or its first constructor belongs to some class
@@ -44,7 +45,7 @@ export function apiHookState(js: string): HookState {
 }
 
 // The host code with the hook in (on) or out (off). A build where the class
-// is not found stays native, and the setting then does nothing.
+// is not found stays native, and the settings that need it do nothing.
 export function setApiHook(js: string, on: boolean): string {
   const native = js.replace(FRAGMENTS, "");
   if (!on) return native;

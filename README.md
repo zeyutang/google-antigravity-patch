@@ -16,8 +16,10 @@ Layout                                  # where Antigravity's interface sits in 
    └── secondarySideBar                 # Antigravity as a tab in the secondary side bar if On
                                         #   (Off -> native: a view in the primary side bar)
 Chat                                    # what goes with a message to Antigravity's agent
-   └── attachSelection                  # the lines selected in the editor if On
-                                        #   (Off -> native: only what you add yourself)
+   ├── attachSelection                  # the lines selected in the editor if On
+   │                                    #   (Off -> native: only what you add yourself)
+   └── commentsFollowConversation       # editor comments move to the chat's conversation if On
+                                        #   (Off -> native: they stay where they were left)
 ```
 
 ## Using This Patch
@@ -32,11 +34,11 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 
 ### Get Antigravity Patched
 
-Turn on `antigravityPatch.secondarySideBar` in VS Code Settings, then click **Reload Window** in the notification that follows.
-Turning it off and reloading puts Antigravity back in the primary side bar.
-
-Turn on `antigravityPatch.attachSelection` the same way, and whatever you select in the editor goes with your next message to Antigravity, with no shortcut.
-The chat shows it as a pending comment on the selected lines, as the gutter **+** would.
+- Turn on `antigravityPatch.secondarySideBar` in VS Code Settings, then click **Reload Window** in the notification that follows.
+  Turning it off and reloading puts Antigravity back in the primary side bar.
+- Turn on `antigravityPatch.attachSelection` the same way, and whatever you select in the editor goes with your next message to Antigravity, with no shortcut.
+  The chat shows it as a pending comment on the selected lines, as the gutter **+** would.
+- Turn on `antigravityPatch.commentsFollowConversation` the same way, and the comments you leave in the editor move to whichever conversation the chat shows, so they go with your next message wherever you send it.
 
 ## Caveats
 

@@ -8,13 +8,15 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { ANTIGRAVITY_ID, Install, findInstalls } from "./antigravity";
+import { ChatPatch } from "./chat";
 import { diskHookState, reconcile } from "./install";
 import { deleteScannerCaches, userDataDir } from "./scannerCache";
-import { SelectionContext } from "./selection";
 import { SideBarState, manifestState } from "./sideBar";
 
 const SIDE_BAR = "antigravityPatch.secondarySideBar";
 const SELECTION = "antigravityPatch.attachSelection";
+const FOLLOW = "antigravityPatch.commentsFollowConversation";
+const SETTINGS = [SIDE_BAR, SELECTION, FOLLOW];
 
 // globalState key for the warnings shown once (per VS Code version, per
 // Antigravity version) rather than at every startup.
@@ -86,19 +88,16 @@ class Patch implements vscode.Disposable {
   // pending does not ask again.
   private offered: string | undefined;
   private readonly errors = new Set<string>();
-  private readonly selection: SelectionContext;
+  private readonly chat: ChatPatch;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     // Settles once Antigravity has activated, and then tells whether this
     // window runs its host code without the hook.
-    this.selection = new SelectionContext(() => this.schedule(0));
+    this.chat = new ChatPatch(() => this.schedule(0));
     this.subscriptions = [
-      this.selection,
+      this.chat,
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (
-          e.affectsConfiguration(SIDE_BAR) ||
-          e.affectsConfiguration(SELECTION)
-        ) {
+        if (SETTINGS.some((setting) => e.affectsConfiguration(setting))) {
           this.schedule(SETTINGS_DELAY_MS);
         }
       }),
@@ -127,6 +126,7 @@ class Patch implements vscode.Disposable {
     const settings = vscode.workspace.getConfiguration();
     const sideBar = settings.get<boolean>(SIDE_BAR, false);
     const selection = settings.get<boolean>(SELECTION, false);
+    const follow = settings.get<boolean>(FOLLOW, false);
     const supported = supportsSecondarySideBar(vscode.version);
     if (sideBar && !supported) {
       this.warnOnce(
@@ -144,7 +144,7 @@ class Patch implements vscode.Disposable {
       try {
         const pass = reconcile(
           install.dir,
-          { sideBar: on, selection },
+          { sideBar: on, hook: selection || follow },
           dropCache,
         );
         if (on && pass.state === "missing") {
@@ -153,10 +153,10 @@ class Patch implements vscode.Disposable {
             `Antigravity v${install.version} has no view container this patch can move.`,
           );
         }
-        if (selection && pass.hook === "missing") {
+        if ((selection || follow) && pass.hook === "missing") {
           this.warnOnce(
             `missing-hook:${install.version}`,
-            `Antigravity v${install.version} has no chat host code this patch can reach, so the selection stays out of its chat.`,
+            `Antigravity v${install.version} has no comment manager this patch can reach, so attachSelection and commentsFollowConversation do nothing there.`,
           );
         }
       } catch (err) {
@@ -165,13 +165,13 @@ class Patch implements vscode.Disposable {
         );
       }
     }
-    this.selection.update(selection);
+    this.chat.update({ selection, follow });
     this.offerReload(installs);
   }
 
   // Offers a reload when the window runs Antigravity otherwise than its next
-  // reload will: shown elsewhere, or without the hook the selection setting
-  // needs. The window shows the manifest it scanned at startup, which the
+  // reload will: shown elsewhere, or without the hook the chat settings
+  // need. The window shows the manifest it scanned at startup, which the
   // extensions API returns as packageJSON. The reload starts the loaded
   // folder unless an update has replaced it (the old folder then pending
   // removal), and then the newest. A host restart after an update reuses the
@@ -197,8 +197,14 @@ class Patch implements vscode.Disposable {
           : "moves back to the primary side bar",
       );
     }
-    if (this.selection.needsReload && diskHookState(next.dir) === "on") {
-      changes.push("takes the editor selection into its chat");
+    if (this.chat.needsReload && diskHookState(next.dir) === "on") {
+      const settings = vscode.workspace.getConfiguration();
+      if (settings.get<boolean>(SELECTION, false)) {
+        changes.push("takes the editor selection into its chat");
+      }
+      if (settings.get<boolean>(FOLLOW, false)) {
+        changes.push("moves editor comments to the conversation on screen");
+      }
     }
     const pending = changes.join(" and ");
     if (!pending) {

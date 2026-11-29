@@ -17,10 +17,10 @@ import {
 
 export interface Wanted {
   sideBar: boolean; // antigravityPatch.secondarySideBar
-  selection: boolean; // antigravityPatch.attachSelection
+  hook: boolean; // attachSelection or commentsFollowConversation, see chat.ts
 }
 
-export const NATIVE: Wanted = { sideBar: false, selection: false };
+export const NATIVE: Wanted = { sideBar: false, hook: false };
 
 export interface Pass {
   state: SideBarState; // the manifest's, after the pass
@@ -100,7 +100,8 @@ export function reconcile(
   const state = manifestState(manifest);
 
   // The side bar seed follows the container, seeded exactly while this patch
-  // holds it in the secondary side bar, and the API hook follows its setting.
+  // holds it in the secondary side bar, and the API hook follows the settings
+  // that use it.
   // The code is spliced as latin1, one char per byte, so every byte the
   // splices do not touch is written back as it was.
   const hostPath = hostFile(dir, manifest);
@@ -109,7 +110,7 @@ export function reconcile(
   let spliced = false;
   if (fs.existsSync(hostPath)) {
     const js = fs.readFileSync(hostPath, "latin1");
-    const next = setApiHook(setHost(js, state === "on"), wanted.selection);
+    const next = setApiHook(setHost(js, state === "on"), wanted.hook);
     if (next !== js) {
       writeAtomic(hostPath, next, "latin1");
       spliced = true;

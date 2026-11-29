@@ -1,7 +1,7 @@
 // Checks the patch against an Antigravity install, on a copy in a temporary
 // folder, so the install itself is never touched: both settings apply, alone
 // and together, a second pass changes nothing, the patched host code still
-// compiles, its naming object reads "auxiliarybar" and its ExtensionApiImpl
+// compiles, its naming object reads "auxiliarybar" and its CommentsManager
 // constructor opens with the API hook, and turning both off gives back the
 // bytes of both files it started from.
 //
@@ -20,8 +20,8 @@ const side = require("../out/sideBar.js");
 const hook = require("../out/apiHook.js");
 const { NATIVE, reconcile } = require("../out/install.js");
 
-const BOTH = { sideBar: true, selection: true };
-const SELECTION_ONLY = { sideBar: false, selection: true };
+const BOTH = { sideBar: true, hook: true };
+const HOOK_ONLY = { sideBar: false, hook: true };
 
 let failures = 0;
 function check(ok, what) {
@@ -40,7 +40,7 @@ function naming(js) {
 }
 
 // Where the API hook sits: the statement it adds must be the first one of
-// the ExtensionApiImpl constructor, with no other class declared between the
+// the CommentsManager constructor, with no other class declared between the
 // class's name and that constructor.
 function hookSites(js) {
   const statement = `globalThis[Symbol.for(${JSON.stringify(hook.API_SLOT)})]=this;`;
@@ -51,16 +51,14 @@ function hookSites(js) {
     at = js.indexOf(statement, at + 1)
   ) {
     const before = js.slice(0, at).replace(/\/\*gap:api\*\/$/, "");
-    const ctor = /constructor\([\w$]*\)\{$/.exec(before);
-    const klass = before.lastIndexOf(".ExtensionApiImpl=class{");
+    const ctor = /constructor\([^)]*\)\{$/.exec(before);
+    const klass = before.lastIndexOf(hook.CLASS);
     sites.push({
       constructor: ctor?.[0],
       opensConstructor:
         ctor !== null &&
         klass >= 0 &&
-        !/\bclass\b/.test(
-          before.slice(klass + ".ExtensionApiImpl=class{".length, ctor.index),
-        ),
+        !/\bclass\b/.test(before.slice(klass + hook.CLASS.length, ctor.index)),
     });
   }
   return sites;
@@ -148,15 +146,15 @@ function main(source) {
     const sites = hookSites(host());
     check(
       sites.length === 1 && sites[0].opensConstructor,
-      `the API hook opens the ExtensionApiImpl constructor (${sites.length} site, ${sites[0]?.constructor ?? "none"})`,
+      `the API hook opens the CommentsManager constructor (${sites.length} site, ${sites[0]?.constructor ?? "none"})`,
     );
 
     check(!reconcile(tmp, BOTH).wrote, "a second apply changes nothing");
 
-    const only = reconcile(tmp, SELECTION_ONLY);
+    const only = reconcile(tmp, HOOK_ONLY);
     check(
       only.state === "off" && only.host === "off" && only.hook === "on",
-      `selection alone: manifest ${only.state}, seed ${only.host}, hook ${only.hook}`,
+      `the hook alone: manifest ${only.state}, seed ${only.host}, hook ${only.hook}`,
     );
     check(
       read(manifestFile).equals(original[manifestFile]),
@@ -169,10 +167,7 @@ function main(source) {
       check(false, `host code with the hook alone compiles: ${err.message}`);
     }
 
-    const renamed = host().replace(
-      ".ExtensionApiImpl=class{",
-      ".Renamed=class{",
-    );
+    const renamed = host().replace(hook.CLASS, ".Renamed=class{");
     check(
       hook.apiHookState(hook.setApiHook(renamed, false)) === "missing" &&
         hook.setApiHook(hook.setApiHook(renamed, false), true) ===

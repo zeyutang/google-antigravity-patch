@@ -32,11 +32,12 @@ const extension = require("../out/extension.js");
 const side = require("../out/sideBar.js");
 const { API_SLOT, apiHookState } = require("../out/apiHook.js");
 const { NATIVE, reconcile } = require("../out/install.js");
-const { NOTE } = require("../out/selection.js");
+const { NOTE } = require("../out/chat.js");
 const { findInstalls } = require("../out/antigravity.js");
 
 const SETTING = "antigravityPatch.secondarySideBar";
 const SELECTION = "antigravityPatch.attachSelection";
+const FOLLOW = "antigravityPatch.commentsFollowConversation";
 const SUPPORTED = editor.version;
 
 let failures = 0;
@@ -180,11 +181,13 @@ const hookOf = (version) =>
     fs.readFileSync(path.join(folder(version), native.hostFile), "latin1"),
   );
 
-// Antigravity's chat as the API hook hands it over: the host object and its
-// main view over a comment store that behaves as the chat's does. Comments
-// sit per conversation (the route /c/<id>, or a draft for /), are added and
-// deleted only in the conversation on screen, and leave with a message from
-// it, the store reported back to the host after each change.
+// Antigravity's chat as the API hook hands it over: the comment manager, with
+// its editor threads and the host object, and the main view over a comment
+// store that behaves as the chat's does. Comments sit per conversation (the
+// route /c/<id>, or a draft for /), are added and deleted only in the
+// conversation on screen, and leave with a message from it, which also
+// closes every editor thread; the store is reported back to the host after
+// each change.
 function fakeChat(route) {
   const calls = [];
   const store = {};
@@ -249,12 +252,26 @@ function fakeChat(route) {
       Object.assign(store, files);
     },
   };
+  const manager = {
+    api,
+    threads: new Set(),
+    addCommentToView: async (target, thread, comment) => {
+      await target.api.addFileComment({
+        fileUri: thread.uri,
+        commentId: comment.commentId,
+        comment: comment.body,
+        selection: thread.selection,
+      });
+    },
+  };
   const go = (path) => {
     route = path;
     listeners.url.forEach((fn) => fn({ path }));
   };
+  let made = 0;
   return {
     api,
+    manager,
     take: () => calls.splice(0),
     go,
     // The comments pending in one conversation, ours or not.
@@ -274,9 +291,46 @@ function fakeChat(route) {
     send: (opened) => {
       delete store[scope()];
       report();
+      manager.threads.clear();
       if (opened) go(opened);
       listeners.sent.forEach((fn) => fn({ cascadeId: scope() }));
     },
+    // A comment left in the editor, which Antigravity sends to the
+    // conversation on screen, its id made as Antigravity makes it.
+    comment: async (body) => {
+      const comment = { commentId: `${FILE}-${Date.now()}-${made++}`, body };
+      const thread = {
+        uri: FILE,
+        selection: { content: "two", startLine: 1, endLine: 2 },
+        comments: [comment],
+      };
+      manager.threads.add(thread);
+      await manager.addCommentToView(view, thread, comment);
+      return comment.commentId;
+    },
+    // The user deletes a comment in the chat, which leaves the editor alone.
+    drop: (id) => {
+      for (const byFile of Object.values(store)) {
+        for (const [file, list] of Object.entries(byFile)) {
+          byFile[file] = list.filter((c) => c.commentId !== id);
+          if (!byFile[file].length) delete byFile[file];
+        }
+      }
+      for (const key of Object.keys(store)) {
+        if (!Object.keys(store[key]).length) delete store[key];
+      }
+      report();
+    },
+    // The conversations a comment sits in.
+    where: (id) =>
+      Object.entries(store)
+        .filter(([, byFile]) =>
+          Object.values(byFile).some((list) =>
+            list.some((c) => c.commentId === id),
+          ),
+        )
+        .map(([key]) => key)
+        .sort(),
     // A comment of the user's own, left in a conversation.
     leave: (id, comment) => {
       ((store[id] ??= {})[FILE] ??= []).push(comment);
@@ -495,13 +549,23 @@ async function scenarios() {
       ),
     `one reload offer, as the window runs Antigravity without the hook: ${texts(messages)}`,
   );
+  await setSetting(true, FOLLOW);
+  messages = drain();
+  check(
+    messages.length === 1 &&
+      /takes the editor selection into its chat and moves editor comments to the conversation on screen after a window reload/.test(
+        messages[0].msg,
+      ),
+    `turning following on too names both: ${texts(messages)}`,
+  );
+  editor.settings[FOLLOW] = false;
 
   console.log("-- attaching the selection, in the reloaded window");
   const chat = fakeChat("/c/A");
   const ours = (id) =>
     chat.pending(id).filter((c) => c.id.startsWith("antigravity-patch-"));
   const show = (id) => JSON.stringify(ours(id).map((c) => c.lines));
-  globalThis[Symbol.for(API_SLOT)] = chat.api;
+  globalThis[Symbol.for(API_SLOT)] = chat.manager;
   try {
     start();
     await sleep(50);
@@ -578,33 +642,116 @@ async function scenarios() {
       `once sent, the new conversation holds it once: draft ${show("draft")}, N ${show("N")}`,
     );
 
-    console.log("-- turning attaching off");
+    console.log("-- comments left in the editor, natively");
+    select(1, 2, 1, 2); // no selection from here on
+    chat.go("/c/A");
+    await sleep(700);
+    chat.take();
+    const kept = await chat.comment("look here");
+    chat.go("/c/B");
+    await sleep(700);
+    check(
+      chat.where(kept).join() === "A",
+      `a comment stays with the conversation it was left in: ${chat.where(kept)}`,
+    );
+
+    console.log("-- comments following the conversation");
+    await setSetting(true, FOLLOW);
+    await sleep(700);
+    check(
+      chat.where(kept).join() === "B",
+      `turning it on moves the comment to the conversation on screen: ${chat.where(kept)}`,
+    );
+    check(drain().length === 0, "with no reload, the hook already running");
+    chat.go("/c/A");
+    await sleep(700);
+    check(
+      chat.where(kept).join() === "A",
+      `it moves along: ${chat.where(kept)}`,
+    );
+    chat.go("/");
+    await sleep(700);
+    check(
+      chat.where(kept).join() === "draft",
+      `into a new conversation too: ${chat.where(kept)}`,
+    );
+    const second = await chat.comment("and here");
+    chat.go("/c/B");
+    await sleep(700);
+    check(
+      chat.where(kept).join() === "B" && chat.where(second).join() === "B",
+      `every comment left in the editor moves: ${chat.where(kept)}, ${chat.where(second)}`,
+    );
+    chat.take();
+    chat.go("/c/B");
+    await sleep(700);
+    check(
+      chat.take().length === 0,
+      "entering the conversation they sit in changes nothing",
+    );
+    chat.drop(second);
+    chat.go("/c/A");
+    await sleep(700);
+    check(
+      chat.where(second).length === 0 && chat.where(kept).join() === "A",
+      `one deleted in the chat stays out: ${chat.where(second)}, ${chat.where(kept)}`,
+    );
+    chat.send();
+    await sleep(700);
+    check(
+      chat.where(kept).length === 0,
+      `a message takes them: ${chat.where(kept)}`,
+    );
+
+    console.log("-- a comment left behind before following");
+    await setSetting(false, FOLLOW);
+    await sleep(100);
+    const behind = await chat.comment("left behind");
+    chat.go("/c/B");
+    await sleep(700);
+    chat.send(); // from B: the editor threads close, the copy in A stays
+    await sleep(400);
+    check(
+      chat.where(behind).join() === "A",
+      `natively, its copy outlives the thread: ${chat.where(behind)}`,
+    );
+    await setSetting(true, FOLLOW);
+    await sleep(700);
+    check(
+      chat.where(behind).length === 0,
+      `following drops the copy whose thread is gone: ${chat.where(behind)}`,
+    );
+
+    console.log("-- turning both off");
+    select(0, 0, 0, 3);
+    await sleep(400);
     const theirs = { commentId: "user-comment", comment: "keep me" };
-    chat.leave("B", theirs);
+    chat.leave("A", theirs);
+    const mine = await chat.comment("mine");
     await setSetting(false, SELECTION);
-    await sleep(700); // the chat reports the delete on screen first
+    await sleep(900); // the chat reports the delete on screen first
     check(
       ["A", "B", "N", "draft"].every((id) => ours(id).length === 0),
-      `its comments leave every conversation: A ${show("A")}, N ${show("N")}`,
+      `the selection's comments leave every conversation: A ${show("A")}, N ${show("N")}`,
     );
     check(
-      JSON.stringify(chat.pending("B")) ===
-        JSON.stringify([
-          {
-            id: "user-comment",
-            lines: [],
-            content: undefined,
-            comment: "keep me",
-          },
-        ]),
-      "the user's own comment stays",
+      chat.pending("A").some((c) => c.id === "user-comment") &&
+        chat.where(mine).join() === "B",
+      `the user's own comments stay: ${JSON.stringify(chat.pending("A").map((c) => c.id))}, ${chat.where(mine)}`,
     );
+    check(hookOf("1.1.0") === "on", "the hook stays while following is on");
+    await setSetting(false, FOLLOW);
+    await sleep(100);
     check(hookOf("1.1.0") === "off", "the API hook comes off the disk");
     check(drain().length === 0, "and nothing asks for a reload");
     chat.take();
     select(4, 0, 5, 2);
-    await sleep(400);
-    check(chat.take().length === 0, "a selection then changes nothing");
+    chat.go("/c/A");
+    await sleep(700);
+    check(
+      chat.take().length === 0,
+      "a selection or a route change then changes nothing",
+    );
   } finally {
     delete globalThis[Symbol.for(API_SLOT)];
     editor.editor = undefined;

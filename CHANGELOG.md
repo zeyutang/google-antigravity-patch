@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New `antigravityPatch.commentsFollowConversation` setting moves comments left in the editor to the conversation on screen
+
 ## 0.0.2
 
 - Settings move to the `antigravityPatch.*` prefix, listed as Antigravity Patch
