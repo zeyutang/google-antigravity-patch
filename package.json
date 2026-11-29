@@ -1,0 +1,62 @@
+{
+  "name": "google-antigravity-patch",
+  "displayName": "Google Antigravity Patch",
+  "description": "Patch Google Antigravity for VS Code to show its interface as a tab in the secondary side bar.",
+  "version": "0.0.0",
+  "publisher": "zeyutang",
+  "icon": "icon.png",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zeyutang/google-antigravity-patch.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zeyutang/google-antigravity-patch/issues"
+  },
+  "homepage": "https://github.com/zeyutang/google-antigravity-patch#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI"
+  ],
+  "keywords": [
+    "antigravity",
+    "google antigravity",
+    "gemini",
+    "secondary side bar",
+    "sidebar",
+    "layout",
+    "patch"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Google Antigravity Patch",
+      "properties": {
+        "googleAntigravityPatch.secondarySideBar": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Show Antigravity as a tab in the secondary side bar instead of the primary side bar, from the next window reload (VS Code 1.106 or later). Off = native."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "check": "npm run compile && node scripts/check.mjs",
+    "smoke": "npm run compile && node scripts/smoke.mjs",
+    "vscode:prepublish": "npm run compile",
+    "vscode:uninstall": "node ./out/uninstall.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
