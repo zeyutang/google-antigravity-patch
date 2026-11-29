@@ -17,9 +17,6 @@
 //
 // No vscode import, so the uninstall hook can use it from plain Node.
 
-import * as fs from "fs";
-import * as path from "path";
-
 export const VIEW_ID = "antigravity.panel";
 export const SECONDARY = "secondarySidebar";
 
@@ -180,86 +177,4 @@ export function setHost(js: string, on: boolean): string {
     (_match, head: string, value: string) =>
       `${head}${OPEN}"auxiliarybar"||${CLOSE}${value}`,
   );
-}
-
-// VS Code writes an installed manifest as JSON.stringify(manifest, null, "\t")
-// with no final newline (updateManifestMetadata, when it records __metadata),
-// so writing it back the same way reproduces the installed file byte for
-// byte. A manifest in another layout keeps its indent and final newline.
-function serialize(manifest: unknown, raw: string): string {
-  const indent = /\n([ \t]+)"/.exec(raw)?.[1] ?? "\t";
-  return (
-    JSON.stringify(manifest, null, indent) + (raw.endsWith("\n") ? "\n" : "")
-  );
-}
-
-// Through a temporary file and a rename, so a window scanning the folder
-// meanwhile never reads half a manifest.
-function writeAtomic(
-  file: string,
-  content: string,
-  encoding: BufferEncoding,
-): void {
-  const tmp = `${file}.${process.pid}.gap-tmp`;
-  try {
-    fs.writeFileSync(tmp, content, encoding);
-    fs.renameSync(tmp, file);
-  } catch (err) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // nothing left to clean
-    }
-    throw err;
-  }
-}
-
-export interface Pass {
-  state: SideBarState; // the manifest's, after the pass
-  host: HostState; // the host code's, after the pass
-  wrote: boolean; // whether either file was rewritten
-}
-
-// Brings one install in line with `on`. onManifestWrite runs just before and
-// just after the manifest is rewritten (for VS Code's manifest cache, see
-// scannerCache.ts).
-export function reconcile(
-  dir: string,
-  on: boolean,
-  onManifestWrite: () => void = () => undefined,
-): Pass {
-  const manifestPath = path.join(dir, "package.json");
-  const raw = fs.readFileSync(manifestPath, "utf8");
-  const manifest: unknown = JSON.parse(raw);
-  const moved = setManifest(manifest, on);
-  const state = manifestState(manifest);
-
-  // The host code follows the container: seeded exactly while this patch
-  // holds it in the secondary side bar. It is spliced as latin1, one char per
-  // byte, so every byte the splice does not touch is written back as it was.
-  const main = asObject(manifest)?.main;
-  const hostPath = path.join(
-    dir,
-    typeof main === "string" ? main : "extension.js",
-  );
-  let host: HostState = "missing";
-  let spliced = false;
-  if (fs.existsSync(hostPath)) {
-    const js = fs.readFileSync(hostPath, "latin1");
-    const next = setHost(js, state === "on");
-    if (next !== js) {
-      writeAtomic(hostPath, next, "latin1");
-      spliced = true;
-    }
-    host = hostState(next);
-  }
-
-  // The manifest goes last: it decides the state the next pass reads, so a
-  // pass cut short is simply redone.
-  if (moved) {
-    onManifestWrite();
-    writeAtomic(manifestPath, serialize(manifest, raw), "utf8");
-    onManifestWrite();
-  }
-  return { state, host, wrote: moved || spliced };
 }

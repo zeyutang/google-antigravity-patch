@@ -30,9 +30,13 @@ Module._resolveFilename = function (request, ...rest) {
 const { state: editor } = require(SHIM);
 const extension = require("../out/extension.js");
 const side = require("../out/sideBar.js");
+const { API_SLOT, apiHookState } = require("../out/apiHook.js");
+const { NATIVE, reconcile } = require("../out/install.js");
+const { NOTE } = require("../out/selection.js");
 const { findInstalls } = require("../out/antigravity.js");
 
 const SETTING = "antigravityPatch.secondarySideBar";
+const SELECTION = "antigravityPatch.attachSelection";
 const SUPPORTED = editor.version;
 
 let failures = 0;
@@ -60,7 +64,7 @@ function nativeBytes(source) {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.copyFileSync(path.join(source, file), path.join(dir, file));
   }
-  const stripped = side.reconcile(dir, false).wrote;
+  const stripped = reconcile(dir, NATIVE).wrote;
   return {
     hostFile,
     stripped,
@@ -163,12 +167,151 @@ function load(version, packageJSON = manifestOf(version)) {
   editor.loaded = { extensionUri: { fsPath: folder(version) }, packageJSON };
 }
 
-async function setSetting(value) {
-  editor.settings[SETTING] = value;
+async function setSetting(value, key = SETTING) {
+  editor.settings[key] = value;
   for (const listener of [...editor.configListeners]) {
-    listener({ affectsConfiguration: (key) => SETTING.startsWith(key) });
+    listener({ affectsConfiguration: (section) => key.startsWith(section) });
   }
   await sleep(300);
+}
+
+const hookOf = (version) =>
+  apiHookState(
+    fs.readFileSync(path.join(folder(version), native.hostFile), "latin1"),
+  );
+
+// Antigravity's chat as the API hook hands it over: the host object and its
+// main view over a comment store that behaves as the chat's does. Comments
+// sit per conversation (the route /c/<id>, or a draft for /), are added and
+// deleted only in the conversation on screen, and leave with a message from
+// it, the store reported back to the host after each change.
+function fakeChat(route) {
+  const calls = [];
+  const store = {};
+  const listeners = { url: [], sent: [], views: [] };
+  const on = (list) => (fn) => {
+    list.push(fn);
+    return {
+      dispose() {
+        const at = list.indexOf(fn);
+        if (at >= 0) list.splice(at, 1);
+      },
+    };
+  };
+  const scope = () => (route === "/" ? "draft" : route.replace(/^\/c\//, ""));
+  const report = () => {
+    api.commentsStateJson = JSON.stringify({
+      files: store,
+      artifacts: {},
+      diffs: {},
+      drafts: {},
+    });
+  };
+  const view = {
+    type: "main",
+    ready: Promise.resolve(),
+    api: {
+      addFileComment: async (request) => {
+        calls.push(["add", request]);
+        const byFile = (store[scope()] ??= {});
+        (byFile[request.fileUri] ??= []).push({
+          commentId: request.commentId,
+          comment: request.comment,
+          selection: request.selection,
+        });
+        report();
+      },
+      deleteFileComment: async (request) => {
+        calls.push(["delete", request]);
+        const list = store[scope()]?.[request.fileUri];
+        const at = list?.findIndex((c) => c.commentId === request.commentId);
+        if (at >= 0) list.splice(at, 1);
+        if (list?.length === 0) delete store[scope()][request.fileUri];
+        if (store[scope()] && !Object.keys(store[scope()]).length) {
+          delete store[scope()];
+        }
+        report();
+      },
+      getUrl: async () => ({ path: route }),
+      onDidChangeUrl: on(listeners.url),
+      onDidSendChatMessage: on(listeners.sent),
+    },
+  };
+  const api = {
+    views: [view],
+    commentsStateJson: "{}",
+    onDidRegisterView: on(listeners.views),
+    broadcastComments: async (request) => {
+      calls.push(["broadcast", request]);
+      api.commentsStateJson = request.commentsStateJson;
+      const files = JSON.parse(request.commentsStateJson).files ?? {};
+      for (const key of Object.keys(store)) delete store[key];
+      Object.assign(store, files);
+    },
+  };
+  const go = (path) => {
+    route = path;
+    listeners.url.forEach((fn) => fn({ path }));
+  };
+  return {
+    api,
+    take: () => calls.splice(0),
+    go,
+    // The comments pending in one conversation, ours or not.
+    pending: (id) =>
+      Object.values(store[id] ?? {})
+        .flat()
+        .map((c) => ({
+          id: c.commentId,
+          lines: c.selection
+            ? [c.selection.startLine, c.selection.endLine]
+            : [],
+          content: c.selection?.content,
+          comment: c.comment,
+        })),
+    // A message leaves with the pending comments of the conversation on
+    // screen, a new one opening its own conversation first.
+    send: (opened) => {
+      delete store[scope()];
+      report();
+      if (opened) go(opened);
+      listeners.sent.forEach((fn) => fn({ cascadeId: scope() }));
+    },
+    // A comment of the user's own, left in a conversation.
+    leave: (id, comment) => {
+      ((store[id] ??= {})[FILE] ??= []).push(comment);
+      report();
+    },
+  };
+}
+
+const FILE = "file:///work/a.ts";
+const LINES = ["one", "two", "three", "four", "five", "six", "seven"];
+const documentOf = (uri) => ({
+  uri: {
+    scheme: "file",
+    toString: () => uri,
+    with: () => {
+      throw new Error("a file URI is sent as it is");
+    },
+  },
+  lineAt: (line) => ({ text: LINES[line] }),
+  getText: (range) =>
+    LINES.slice(range.start.line, range.end.line + 1).join("\n"),
+});
+const doc = documentOf(FILE);
+
+// Selects from (line, character) to (line, character) and reports it.
+function select(fromLine, fromCharacter, toLine, toCharacter) {
+  editor.editor = {
+    document: doc,
+    selection: {
+      isEmpty: fromLine === toLine && fromCharacter === toCharacter,
+      start: { line: fromLine, character: fromCharacter },
+      end: { line: toLine, character: toCharacter },
+    },
+  };
+  editor.selectionListeners.forEach((fn) => fn({}));
 }
 
 async function scenarios() {
@@ -335,7 +478,146 @@ async function scenarios() {
   stop();
   fs.rmSync(folder("1.2.0"), { recursive: true });
 
+  console.log("-- attaching the selection, before a reload");
+  load("1.1.0");
+  editor.settings[SETTING] = true;
+  start();
+  await sleep(2600); // past the settle delay of the folder removed above
+  drain();
+  await setSetting(true, SELECTION);
+  await sleep(50);
+  check(hookOf("1.1.0") === "on", "the API hook is written");
+  messages = drain();
+  check(
+    messages.length === 1 &&
+      /takes the editor selection into its chat after a window reload/.test(
+        messages[0].msg,
+      ),
+    `one reload offer, as the window runs Antigravity without the hook: ${texts(messages)}`,
+  );
+
+  console.log("-- attaching the selection, in the reloaded window");
+  const chat = fakeChat("/c/A");
+  const ours = (id) =>
+    chat.pending(id).filter((c) => c.id.startsWith("antigravity-patch-"));
+  const show = (id) => JSON.stringify(ours(id).map((c) => c.lines));
+  globalThis[Symbol.for(API_SLOT)] = chat.api;
+  try {
+    start();
+    await sleep(50);
+    check(drain().length === 0, "no offer once the hook runs");
+    select(2, 3, 4, 1);
+    await sleep(400);
+    const [first] = ours("A");
+    check(
+      ours("A").length === 1 &&
+        first.content === "three\nfour\nfive" &&
+        first.lines.join() === "2,5" &&
+        first.comment === NOTE,
+      `a selection is pending in the conversation on screen, whole lines: ${show("A")}`,
+    );
+    select(5, 0, 6, 0);
+    await sleep(400);
+    check(
+      show("A") === "[[5,6]]",
+      `a new selection replaces it, a line ending at column 0 left out: ${show("A")}`,
+    );
+    chat.take();
+    select(5, 0, 6, 0);
+    await sleep(700);
+    check(chat.take().length === 0, "the same lines again change nothing");
+
+    chat.send();
+    await sleep(400);
+    check(
+      show("A") === "[[5,6]]" && ours("A")[0].id !== first.id,
+      `after a message took it, the lines still selected are pending again: ${show("A")}`,
+    );
+
+    chat.go("/c/B");
+    await sleep(50);
+    check(
+      show("B") === "[[5,6]]",
+      `another conversation gets them: ${show("B")}`,
+    );
+    chat.take();
+    chat.go("/c/A");
+    await sleep(50);
+    check(chat.take().length === 0, "back in the first, its comment holds");
+    select(0, 0, 0, 3);
+    await sleep(400);
+    check(
+      show("A") === "[[0,1]]" && show("B") === "[[5,6]]",
+      `a new selection replaces the comment on screen only: A ${show("A")}, B ${show("B")}`,
+    );
+    chat.go("/c/B");
+    await sleep(50);
+    check(
+      show("B") === "[[0,1]]",
+      `entering the other conversation brings it up to date: ${show("B")}`,
+    );
+    select(1, 2, 1, 2);
+    await sleep(400);
+    check(
+      show("B") === "[]" && show("A") === "[[0,1]]",
+      `an empty selection takes the comment out: B ${show("B")}, A ${show("A")}`,
+    );
+
+    console.log("-- a new conversation");
+    chat.go("/");
+    select(3, 0, 4, 4);
+    await sleep(400);
+    check(
+      show("draft") === "[[3,5]]",
+      `pending in the draft: ${show("draft")}`,
+    );
+    chat.send("/c/N");
+    await sleep(900);
+    check(
+      show("draft") === "[]" && show("N") === "[[3,5]]",
+      `once sent, the new conversation holds it once: draft ${show("draft")}, N ${show("N")}`,
+    );
+
+    console.log("-- turning attaching off");
+    const theirs = { commentId: "user-comment", comment: "keep me" };
+    chat.leave("B", theirs);
+    await setSetting(false, SELECTION);
+    await sleep(700); // the chat reports the delete on screen first
+    check(
+      ["A", "B", "N", "draft"].every((id) => ours(id).length === 0),
+      `its comments leave every conversation: A ${show("A")}, N ${show("N")}`,
+    );
+    check(
+      JSON.stringify(chat.pending("B")) ===
+        JSON.stringify([
+          {
+            id: "user-comment",
+            lines: [],
+            content: undefined,
+            comment: "keep me",
+          },
+        ]),
+      "the user's own comment stays",
+    );
+    check(hookOf("1.1.0") === "off", "the API hook comes off the disk");
+    check(drain().length === 0, "and nothing asks for a reload");
+    chat.take();
+    select(4, 0, 5, 2);
+    await sleep(400);
+    check(chat.take().length === 0, "a selection then changes nothing");
+  } finally {
+    delete globalThis[Symbol.for(API_SLOT)];
+    editor.editor = undefined;
+  }
+
   console.log("-- the uninstall hook");
+  editor.settings[SELECTION] = true;
+  start();
+  check(
+    hookOf("1.1.0") === "on",
+    "1.1.0 carries the API hook before the uninstall hook runs",
+  );
+  stop();
   check(stateOf("1.1.0") === "on", "1.1.0 carries the patch before the hook");
   for (const file of fs.readdirSync(path.join(REPO, "out"))) {
     fs.copyFileSync(path.join(REPO, "out", file), path.join(own, "out", file));

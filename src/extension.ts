@@ -1,16 +1,20 @@
-// Activation: keeps every Antigravity install in step with the setting, at
+// Activation: keeps every Antigravity install in step with the settings, at
 // startup, on a settings change, and when an Antigravity update lands, and
-// offers the window reload a moved view container needs (VS Code reads view
-// containers from the manifests it scans when a window starts).
+// offers the window reload a change needs: VS Code reads view containers from
+// the manifests it scans when a window starts, and Antigravity's host code
+// runs as loaded then.
 
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { ANTIGRAVITY_ID, Install, findInstalls } from "./antigravity";
+import { diskHookState, reconcile } from "./install";
 import { deleteScannerCaches, userDataDir } from "./scannerCache";
-import { SideBarState, manifestState, reconcile } from "./sideBar";
+import { SelectionContext } from "./selection";
+import { SideBarState, manifestState } from "./sideBar";
 
-const SETTING = "antigravityPatch.secondarySideBar";
+const SIDE_BAR = "antigravityPatch.secondarySideBar";
+const SELECTION = "antigravityPatch.attachSelection";
 
 // globalState key for the warnings shown once (per VS Code version, per
 // Antigravity version) rather than at every startup.
@@ -78,15 +82,25 @@ function watchRoot(root: string, onChange: () => void): vscode.Disposable {
 class Patch implements vscode.Disposable {
   private readonly subscriptions: vscode.Disposable[];
   private timer: ReturnType<typeof setTimeout> | undefined;
-  // The side the last reload offer named, so a pass that finds the same
-  // reload pending does not ask again.
-  private offered: boolean | undefined;
+  // What the last reload offer named, so a pass that finds the same reload
+  // pending does not ask again.
+  private offered: string | undefined;
   private readonly errors = new Set<string>();
+  private readonly selection: SelectionContext;
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    // Settles once Antigravity has activated, and then tells whether this
+    // window runs its host code without the hook.
+    this.selection = new SelectionContext(() => this.schedule(0));
     this.subscriptions = [
+      this.selection,
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration(SETTING)) this.schedule(SETTINGS_DELAY_MS);
+        if (
+          e.affectsConfiguration(SIDE_BAR) ||
+          e.affectsConfiguration(SELECTION)
+        ) {
+          this.schedule(SETTINGS_DELAY_MS);
+        }
       }),
       vscode.extensions.onDidChange(() => this.schedule(INSTALL_DELAY_MS)),
       ...extensionRoots(context).map((root) =>
@@ -110,17 +124,17 @@ class Patch implements vscode.Disposable {
   }
 
   private run(): void {
-    const wanted = vscode.workspace
-      .getConfiguration()
-      .get<boolean>(SETTING, false);
+    const settings = vscode.workspace.getConfiguration();
+    const sideBar = settings.get<boolean>(SIDE_BAR, false);
+    const selection = settings.get<boolean>(SELECTION, false);
     const supported = supportsSecondarySideBar(vscode.version);
-    if (wanted && !supported) {
+    if (sideBar && !supported) {
       this.warnOnce(
         `unsupported:${vscode.version}`,
         `the secondary side bar takes VS Code 1.106 or later, and this is ${vscode.version}.`,
       );
     }
-    const on = wanted && supported;
+    const on = sideBar && supported;
     const userData = userDataDir(this.context.globalStorageUri.fsPath);
     const dropCache = () => {
       if (userData) deleteScannerCaches(userData);
@@ -128,11 +142,21 @@ class Patch implements vscode.Disposable {
     const installs = findInstalls(extensionRoots(this.context));
     for (const install of installs) {
       try {
-        const { state } = reconcile(install.dir, on, dropCache);
-        if (on && state === "missing") {
+        const pass = reconcile(
+          install.dir,
+          { sideBar: on, selection },
+          dropCache,
+        );
+        if (on && pass.state === "missing") {
           this.warnOnce(
             `missing:${install.version}`,
             `Antigravity v${install.version} has no view container this patch can move.`,
+          );
+        }
+        if (selection && pass.hook === "missing") {
+          this.warnOnce(
+            `missing-hook:${install.version}`,
+            `Antigravity v${install.version} has no chat host code this patch can reach, so the selection stays out of its chat.`,
           );
         }
       } catch (err) {
@@ -141,16 +165,20 @@ class Patch implements vscode.Disposable {
         );
       }
     }
+    this.selection.update(selection);
     this.offerReload(installs);
   }
 
-  // Offers a reload when the window shows Antigravity elsewhere than its next
-  // reload will. The window shows the manifest it scanned at startup, which
-  // the extensions API returns as packageJSON. The reload starts the loaded
+  // Offers a reload when the window runs Antigravity otherwise than its next
+  // reload will: shown elsewhere, or without the hook the selection setting
+  // needs. The window shows the manifest it scanned at startup, which the
+  // extensions API returns as packageJSON. The reload starts the loaded
   // folder unless an update has replaced it (the old folder then pending
   // removal), and then the newest. A host restart after an update reuses the
   // manifest VS Code scanned while installing it, before this patch ran, so
-  // the pass the restart brings finds the difference and offers again.
+  // the pass the restart brings finds the difference and offers again. A
+  // hook the window runs but the disk no longer holds needs no reload: with
+  // the setting off, nothing uses it.
   private offerReload(installs: Install[]): void {
     const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
     if (!loaded) return;
@@ -159,21 +187,30 @@ class Patch implements vscode.Disposable {
       installs.find((install) => path.resolve(install.dir) === loadedDir) ??
       installs[0];
     if (!next) return;
+    const changes: string[] = [];
     const now = inSecondary(manifestState(loaded.packageJSON));
     const after = inSecondary(diskState(next.dir));
-    if (now === after) {
+    if (now !== after) {
+      changes.push(
+        after
+          ? "moves to a tab in the secondary side bar"
+          : "moves back to the primary side bar",
+      );
+    }
+    if (this.selection.needsReload && diskHookState(next.dir) === "on") {
+      changes.push("takes the editor selection into its chat");
+    }
+    const pending = changes.join(" and ");
+    if (!pending) {
       this.offered = undefined;
       return;
     }
-    if (this.offered === after) return;
-    this.offered = after;
-    const where = after
-      ? "to a tab in the secondary side bar"
-      : "back to the primary side bar";
+    if (this.offered === pending) return;
+    this.offered = pending;
     const reload = "Reload Window";
     void vscode.window
       .showInformationMessage(
-        `Google Antigravity Patch: Antigravity moves ${where} after a window reload.`,
+        `Google Antigravity Patch: Antigravity ${pending} after a window reload.`,
         reload,
       )
       .then((choice) => {
