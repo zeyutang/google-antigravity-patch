@@ -6,6 +6,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { HookState, apiHookState, setApiHook } from "./apiHook";
+import { FrameHoldState, frameHoldState, setFrameHold } from "./frameHold";
 import {
   HostState,
   SideBarState,
@@ -18,14 +19,16 @@ import {
 export interface Wanted {
   sideBar: boolean; // antigravityPatch.secondarySideBar
   hook: boolean; // attachSelection or commentsFollowConversation, see chat.ts
+  frameHold: boolean; // on while this extension is installed, see frameHold.ts
 }
 
-export const NATIVE: Wanted = { sideBar: false, hook: false };
+export const NATIVE: Wanted = { sideBar: false, hook: false, frameHold: false };
 
 export interface Pass {
   state: SideBarState; // the manifest's, after the pass
   host: HostState; // the side bar seed in the host code, after the pass
   hook: HookState; // the API hook in the host code, after the pass
+  frameHold: FrameHoldState; // the frame hold in the host code, after the pass
   wrote: boolean; // whether either file was rewritten
 }
 
@@ -72,17 +75,29 @@ export function hostFile(dir: string, manifest: unknown): string {
   return path.join(dir, typeof main === "string" ? main : "extension.js");
 }
 
-// The API hook as the host code on disk holds it, or "missing" when that
-// code cannot be read.
-export function diskHookState(dir: string): HookState {
+// The host code on disk, or undefined when it cannot be read.
+function diskHost(dir: string): string | undefined {
   try {
     const manifest: unknown = JSON.parse(
       fs.readFileSync(path.join(dir, "package.json"), "utf8"),
     );
-    return apiHookState(fs.readFileSync(hostFile(dir, manifest), "latin1"));
+    return fs.readFileSync(hostFile(dir, manifest), "latin1");
   } catch {
-    return "missing";
+    return undefined;
   }
+}
+
+// The API hook as the host code on disk holds it, or "missing" when that
+// code cannot be read.
+export function diskHookState(dir: string): HookState {
+  const js = diskHost(dir);
+  return js === undefined ? "missing" : apiHookState(js);
+}
+
+// The frame hold as the host code on disk holds it, likewise.
+export function diskFrameHoldState(dir: string): FrameHoldState {
+  const js = diskHost(dir);
+  return js === undefined ? "missing" : frameHoldState(js);
 }
 
 // Brings one install in line with `wanted`. onManifestWrite runs just before
@@ -100,23 +115,28 @@ export function reconcile(
   const state = manifestState(manifest);
 
   // The side bar seed follows the container, seeded exactly while this patch
-  // holds it in the secondary side bar, and the API hook follows the settings
-  // that use it.
+  // holds it in the secondary side bar, the API hook follows the settings
+  // that use it, and the frame hold follows wanted.frameHold.
   // The code is spliced as latin1, one char per byte, so every byte the
   // splices do not touch is written back as it was.
   const hostPath = hostFile(dir, manifest);
   let host: HostState = "missing";
   let hook: HookState = "missing";
+  let frameHold: FrameHoldState = "missing";
   let spliced = false;
   if (fs.existsSync(hostPath)) {
     const js = fs.readFileSync(hostPath, "latin1");
-    const next = setApiHook(setHost(js, state === "on"), wanted.hook);
+    const next = setFrameHold(
+      setApiHook(setHost(js, state === "on"), wanted.hook),
+      wanted.frameHold,
+    );
     if (next !== js) {
       writeAtomic(hostPath, next, "latin1");
       spliced = true;
     }
     host = hostState(next);
     hook = apiHookState(next);
+    frameHold = frameHoldState(next);
   }
 
   // The manifest goes last: it decides the state the next pass reads, so a
@@ -126,5 +146,5 @@ export function reconcile(
     writeAtomic(manifestPath, serialize(manifest, raw), "utf8");
     onManifestWrite();
   }
-  return { state, host, hook, wrote: moved || spliced };
+  return { state, host, hook, frameHold, wrote: moved || spliced };
 }

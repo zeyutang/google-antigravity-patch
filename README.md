@@ -5,11 +5,12 @@
 [![Open VSX](https://img.shields.io/open-vsx/v/zeyutang/google-antigravity-patch?label=Open%20VSX)](https://open-vsx.org/extension/zeyutang/google-antigravity-patch)
 [![Open VSX downloads](https://img.shields.io/open-vsx/dt/zeyutang/google-antigravity-patch)](https://open-vsx.org/extension/zeyutang/google-antigravity-patch)
 
-Patch the [Google Antigravity](https://marketplace.visualstudio.com/items?itemName=google.google-antigravity) extension for VS Code with settings that change its native behavior, such as moving its interface to a tab in the secondary side bar or attaching the editor selection to chat messages.
+Patch the Google Antigravity extension with settings that change its native behavior, such as moving its interface to a tab in the secondary side bar or attaching the editor selection to chat messages.
 
 ## What This Extension Patches
 
 Settings live under the `antigravityPatch.*` namespace (prefix omitted below), and each defaults to Antigravity's native behavior.
+The one exception is the "Always applied" group at the end, which has no setting: installing the patch is the opt-in and uninstalling it is the undo.
 
 ```text
 Layout                                  # where Antigravity's interface sits in the window
@@ -20,6 +21,9 @@ Chat                                    # what goes with a message to Antigravit
    │                                    #   (Off -> native: only what you add yourself)
    └── commentsFollowConversation       # editor comments move to the chat's conversation if On
                                         #   (Off -> native: they stay where they were left)
+Always applied                          # no setting: installing this patch is the opt-in
+   └── view switch flash                # switching back to Antigravity shows its chat as it
+                                        #   was left (native: a shrunken copy flashes first)
 ```
 
 ## Using This Patch
@@ -39,6 +43,7 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 - Turn on `antigravityPatch.attachSelection` the same way, and whatever you select in the editor goes with your next message to Antigravity, with no shortcut.
   The chat shows it as a pending comment on the selected lines, as the gutter's + button would.
 - Turn on `antigravityPatch.commentsFollowConversation` the same way, and the comments you leave in the editor move to whichever conversation the chat shows, so they go with your next message wherever you send it.
+- The view switch flash needs nothing turned on: click Reload Window in the notification that follows the install.
 
 ## Caveats
 

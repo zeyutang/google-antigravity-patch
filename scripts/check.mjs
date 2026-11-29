@@ -1,8 +1,9 @@
 // Checks the patch against an Antigravity install, on a copy in a temporary
-// folder, so the install itself is never touched: both settings apply, alone
-// and together, a second pass changes nothing, the patched host code still
-// compiles, its naming object reads "auxiliarybar" and its CommentsManager
-// constructor opens with the API hook, and turning both off gives back the
+// folder, so the install itself is never touched: the settings and the frame
+// hold apply, alone and together, a second pass changes nothing, the patched
+// host code still compiles, its naming object reads "auxiliarybar", its
+// CommentsManager constructor opens with the API hook, and the chat frame's
+// tag is followed by the frame hold, and taking it all off gives back the
 // bytes of both files it started from.
 //
 //   npm run check                       the newest install under ~/.vscode/extensions
@@ -18,10 +19,12 @@ const require = createRequire(import.meta.url);
 const { findInstalls } = require("../out/antigravity.js");
 const side = require("../out/sideBar.js");
 const hook = require("../out/apiHook.js");
+const hold = require("../out/frameHold.js");
 const { NATIVE, reconcile } = require("../out/install.js");
 
-const BOTH = { sideBar: true, hook: true };
-const HOOK_ONLY = { sideBar: false, hook: true };
+const ALL = { sideBar: true, hook: true, frameHold: true };
+const HOOK_ONLY = { sideBar: false, hook: true, frameHold: false };
+const HOLD_ONLY = { sideBar: false, hook: false, frameHold: true };
 
 let failures = 0;
 function check(ok, what) {
@@ -64,6 +67,27 @@ function hookSites(js) {
   return sites;
 }
 
+// Where the frame hold sits: right after the closing tag of the one chat
+// frame, which no other tag and no backtick separates from its opening tag.
+function holdSites(js) {
+  const sites = [];
+  for (
+    let at = js.indexOf(hold.FRAGMENT);
+    at >= 0;
+    at = js.indexOf(hold.FRAGMENT, at + 1)
+  ) {
+    const before = js.slice(0, at);
+    const tag = before.lastIndexOf(hold.FRAME_TAG);
+    sites.push({
+      afterFrame:
+        before.endsWith("</iframe>") &&
+        tag >= 0 &&
+        !/[<`]/.test(before.slice(tag + 1, -"</iframe>".length)),
+    });
+  }
+  return sites;
+}
+
 function main(source) {
   const manifestFile = "package.json";
   const hostFile =
@@ -101,16 +125,22 @@ function main(source) {
     }
     check(before === "off", `native manifest reads off (${before})`);
     check(
-      side.hostState(host()) === "off" && hook.apiHookState(host()) === "off",
-      `native host code reads off (seed ${side.hostState(host())}, hook ${hook.apiHookState(host())})`,
+      side.hostState(host()) === "off" &&
+        hook.apiHookState(host()) === "off" &&
+        hold.frameHoldState(host()) === "off",
+      `native host code reads off (seed ${side.hostState(host())}, hook ${hook.apiHookState(host())}, hold ${hold.frameHoldState(host())})`,
     );
 
     const t0 = performance.now();
-    const on = reconcile(tmp, BOTH);
+    const on = reconcile(tmp, ALL);
     const ms = (performance.now() - t0).toFixed(1);
     check(
-      on.state === "on" && on.host === "on" && on.hook === "on" && on.wrote,
-      `apply both: manifest ${on.state}, seed ${on.host}, hook ${on.hook} (${ms} ms)`,
+      on.state === "on" &&
+        on.host === "on" &&
+        on.hook === "on" &&
+        on.frameHold === "on" &&
+        on.wrote,
+      `apply all: manifest ${on.state}, seed ${on.host}, hook ${on.hook}, hold ${on.frameHold} (${ms} ms)`,
     );
 
     const m = manifest();
@@ -149,7 +179,23 @@ function main(source) {
       `the API hook opens the CommentsManager constructor (${sites.length} site, ${sites[0]?.constructor ?? "none"})`,
     );
 
-    check(!reconcile(tmp, BOTH).wrote, "a second apply changes nothing");
+    const held = holdSites(host());
+    check(
+      held.length === 1 && held[0].afterFrame,
+      `the frame hold follows the chat frame's closing tag (${held.length} site)`,
+    );
+    check(
+      !/[`'\\\n]|\$\{/.test(hold.FRAGMENT),
+      "the frame hold has no backtick, ${, backslash, single quote, or line break",
+    );
+    try {
+      new vm.Script(/<script>([\s\S]*)<\/script>/.exec(hold.FRAGMENT)[1]);
+      check(true, "the frame hold's script compiles");
+    } catch (err) {
+      check(false, `the frame hold's script compiles: ${err.message}`);
+    }
+
+    check(!reconcile(tmp, ALL).wrote, "a second apply changes nothing");
 
     const only = reconcile(tmp, HOOK_ONLY);
     check(
@@ -167,6 +213,30 @@ function main(source) {
       check(false, `host code with the hook alone compiles: ${err.message}`);
     }
 
+    const alone = reconcile(tmp, HOLD_ONLY);
+    check(
+      alone.state === "off" &&
+        alone.host === "off" &&
+        alone.hook === "off" &&
+        alone.frameHold === "on",
+      `the hold alone: manifest ${alone.state}, seed ${alone.host}, hook ${alone.hook}, hold ${alone.frameHold}`,
+    );
+    try {
+      new vm.Script(host(), { filename: hostFile });
+      check(true, "host code with the hold alone compiles");
+    } catch (err) {
+      check(false, `host code with the hold alone compiles: ${err.message}`);
+    }
+
+    const unframed = hold
+      .setFrameHold(host(), false)
+      .replace(hold.FRAME_TAG, '<iframe id="renamed-frame"');
+    check(
+      hold.frameHoldState(unframed) === "missing" &&
+        hold.setFrameHold(unframed, true) === unframed,
+      "a build without the chat frame reads missing and stays native",
+    );
+
     const renamed = host().replace(hook.CLASS, ".Renamed=class{");
     check(
       hook.apiHookState(hook.setApiHook(renamed, false)) === "missing" &&
@@ -177,8 +247,11 @@ function main(source) {
 
     const off = reconcile(tmp, NATIVE);
     check(
-      off.state === "off" && off.host === "off" && off.hook === "off",
-      `restore: manifest ${off.state}, seed ${off.host}, hook ${off.hook}`,
+      off.state === "off" &&
+        off.host === "off" &&
+        off.hook === "off" &&
+        off.frameHold === "off",
+      `restore: manifest ${off.state}, seed ${off.host}, hook ${off.hook}, hold ${off.frameHold}`,
     );
     for (const [file, bytes] of Object.entries(original)) {
       check(

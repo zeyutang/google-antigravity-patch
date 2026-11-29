@@ -2,14 +2,16 @@
 // startup, on a settings change, and when an Antigravity update lands, and
 // offers the window reload a change needs: VS Code reads view containers from
 // the manifests it scans when a window starts, and Antigravity's host code
-// runs as loaded then.
+// runs as loaded then. The frame hold (frameHold.ts) takes no setting and
+// goes in whenever this extension runs.
 
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { ANTIGRAVITY_ID, Install, findInstalls } from "./antigravity";
 import { ChatPatch } from "./chat";
-import { diskHookState, reconcile } from "./install";
+import { FrameHoldState } from "./frameHold";
+import { diskFrameHoldState, diskHookState, reconcile } from "./install";
 import { deleteScannerCaches, userDataDir } from "./scannerCache";
 import { SideBarState, manifestState } from "./sideBar";
 
@@ -89,6 +91,12 @@ class Patch implements vscode.Disposable {
   private offered: string | undefined;
   private readonly errors = new Set<string>();
   private readonly chat: ChatPatch;
+  // The frame hold in the host code this window's Antigravity runs: what the
+  // disk held when this extension activated, before its first pass, since
+  // Antigravity loads its code as it activates, at startup like this one.
+  // Should it load after that pass, the offer asks for a reload it does not
+  // need.
+  private readonly holdLoaded: FrameHoldState | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     // Settles once Antigravity has activated, and then tells whether this
@@ -106,6 +114,10 @@ class Patch implements vscode.Disposable {
         watchRoot(root, () => this.schedule(INSTALL_DELAY_MS)),
       ),
     ];
+    const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
+    this.holdLoaded = loaded
+      ? diskFrameHoldState(loaded.extensionUri.fsPath)
+      : undefined;
     this.run();
   }
 
@@ -144,7 +156,7 @@ class Patch implements vscode.Disposable {
       try {
         const pass = reconcile(
           install.dir,
-          { sideBar: on, hook: selection || follow },
+          { sideBar: on, hook: selection || follow, frameHold: true },
           dropCache,
         );
         if (on && pass.state === "missing") {
@@ -170,15 +182,15 @@ class Patch implements vscode.Disposable {
   }
 
   // Offers a reload when the window runs Antigravity otherwise than its next
-  // reload will: shown elsewhere, or without the hook the chat settings
-  // need. The window shows the manifest it scanned at startup, which the
-  // extensions API returns as packageJSON. The reload starts the loaded
-  // folder unless an update has replaced it (the old folder then pending
-  // removal), and then the newest. A host restart after an update reuses the
-  // manifest VS Code scanned while installing it, before this patch ran, so
-  // the pass the restart brings finds the difference and offers again. A
-  // hook the window runs but the disk no longer holds needs no reload: with
-  // the setting off, nothing uses it.
+  // reload will: shown elsewhere, without the hook the chat settings need, or
+  // without the frame hold. The window shows the manifest it scanned at
+  // startup, which the extensions API returns as packageJSON. The reload
+  // starts the loaded folder unless an update has replaced it (the old folder
+  // then pending removal), and then the newest. A host restart after an
+  // update reuses the manifest VS Code scanned while installing it, before
+  // this patch ran, so the pass the restart brings finds the difference and
+  // offers again. A hook the window runs but the disk no longer holds needs
+  // no reload: with the setting off, nothing uses it.
   private offerReload(installs: Install[]): void {
     const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
     if (!loaded) return;
@@ -205,6 +217,9 @@ class Patch implements vscode.Disposable {
       if (settings.get<boolean>(FOLLOW, false)) {
         changes.push("moves editor comments to the conversation on screen");
       }
+    }
+    if (this.holdLoaded === "off" && diskFrameHoldState(next.dir) === "on") {
+      changes.push("stops flashing when you switch back to it");
     }
     const pending = changes.join(" and ");
     if (!pending) {

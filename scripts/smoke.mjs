@@ -34,6 +34,7 @@ const { API_SLOT, apiHookState } = require("../out/apiHook.js");
 const { NATIVE, reconcile } = require("../out/install.js");
 const { NOTE } = require("../out/chat.js");
 const { findInstalls } = require("../out/antigravity.js");
+const { frameHoldState, setFrameHold } = require("../out/frameHold.js");
 
 const SETTING = "antigravityPatch.secondarySideBar";
 const SELECTION = "antigravityPatch.attachSelection";
@@ -66,11 +67,13 @@ function nativeBytes(source) {
     fs.copyFileSync(path.join(source, file), path.join(dir, file));
   }
   const stripped = reconcile(dir, NATIVE).wrote;
+  const host = fs.readFileSync(path.join(dir, hostFile));
   return {
     hostFile,
     stripped,
     manifest: fs.readFileSync(path.join(dir, "package.json")),
-    host: fs.readFileSync(path.join(dir, hostFile)),
+    host,
+    held: Buffer.from(setFrameHold(host.toString("latin1"), true), "latin1"),
   };
 }
 
@@ -118,13 +121,18 @@ const hostOf = (version) =>
   side.hostState(
     fs.readFileSync(path.join(folder(version), native.hostFile), "latin1"),
   );
-const identical = (version) =>
+const sameFiles = (version, host) =>
   fs
     .readFileSync(path.join(folder(version), "package.json"))
     .equals(native.manifest) &&
-  fs
-    .readFileSync(path.join(folder(version), native.hostFile))
-    .equals(native.host);
+  fs.readFileSync(path.join(folder(version), native.hostFile)).equals(host);
+// Both files byte-identical to Antigravity's, as the uninstall hook leaves
+// them.
+const identical = (version) => sameFiles(version, native.host);
+// Both files as this extension keeps them with every setting off: the
+// manifest Antigravity's own, and the host code with only the frame hold,
+// which takes no setting.
+const atRest = (version) => sameFiles(version, native.held);
 
 // Activates the extension as a window starting would, after the previous
 // activation's subscriptions (watchers and timers) are gone. globalState
@@ -375,9 +383,23 @@ async function scenarios() {
 
   console.log("-- off by default");
   const ms = start();
+  let messages = drain();
   check(
-    identical("1.0.0") && drain().length === 0,
-    `activation with the setting off writes and says nothing (${ms.toFixed(1)} ms)`,
+    atRest("1.0.0"),
+    `activation with the settings off writes only the frame hold (${ms.toFixed(1)} ms)`,
+  );
+  check(
+    messages.length === 1 &&
+      /stops flashing when you switch back to it after a window reload/.test(
+        messages[0].msg,
+      ),
+    `one reload offer, as the window runs Antigravity without the hold: ${texts(messages)}`,
+  );
+  load("1.0.0");
+  start(); // the window after that reload
+  check(
+    drain().length === 0 && atRest("1.0.0"),
+    "a window that loaded the hold writes and offers nothing",
   );
 
   console.log("-- turning it on");
@@ -391,7 +413,7 @@ async function scenarios() {
     caches().join() === "__default__profile__/extensions.builtin.en.cache",
     `user caches gone in every profile, built-in kept: ${caches().join(", ")}`,
   );
-  let messages = drain();
+  messages = drain();
   check(
     messages.length === 1 &&
       messages[0].kind === "info" &&
@@ -426,8 +448,8 @@ async function scenarios() {
   console.log("-- turning it off");
   await setSetting(false);
   check(
-    identical("1.0.0"),
-    "both files are byte-identical to Antigravity's again",
+    atRest("1.0.0"),
+    "the manifest is Antigravity's again, the host code its own with the frame hold",
   );
   messages = drain();
   check(
@@ -443,7 +465,7 @@ async function scenarios() {
   start();
   messages = drain();
   check(
-    identical("1.0.0") &&
+    atRest("1.0.0") &&
       messages.length === 1 &&
       messages[0].kind === "warn" &&
       /1\.106/.test(messages[0].msg),
@@ -761,8 +783,11 @@ async function scenarios() {
   editor.settings[SELECTION] = true;
   start();
   check(
-    hookOf("1.1.0") === "on",
-    "1.1.0 carries the API hook before the uninstall hook runs",
+    hookOf("1.1.0") === "on" &&
+      frameHoldState(
+        fs.readFileSync(path.join(folder("1.1.0"), native.hostFile), "latin1"),
+      ) === "on",
+    "1.1.0 carries the API hook and the frame hold before the uninstall hook runs",
   );
   stop();
   check(stateOf("1.1.0") === "on", "1.1.0 carries the patch before the hook");
