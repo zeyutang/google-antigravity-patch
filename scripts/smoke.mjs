@@ -32,7 +32,7 @@ const extension = require("../out/extension.js");
 const side = require("../out/sideBar.js");
 const { findInstalls } = require("../out/antigravity.js");
 
-const SETTING = "googleAntigravityPatch.secondarySideBar";
+const SETTING = "antigravityPatch.secondarySideBar";
 const SUPPORTED = editor.version;
 
 let failures = 0;

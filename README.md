@@ -9,7 +9,7 @@ Patch the [Google Antigravity](https://marketplace.visualstudio.com/items?itemNa
 
 ## What This Extension Patches
 
-Settings live under the `googleAntigravityPatch.*` namespace (prefix omitted below), and each defaults to Antigravity's native behavior.
+Settings live under the `antigravityPatch.*` namespace (prefix omitted below), and each defaults to Antigravity's native behavior.
 
 ```text
 Layout                                  # where Antigravity's interface sits in the window
@@ -29,7 +29,7 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 
 ### Get Antigravity Patched
 
-Turn on `googleAntigravityPatch.secondarySideBar` in VS Code Settings, then click **Reload Window** in the notification that follows.
+Turn on `antigravityPatch.secondarySideBar` in VS Code Settings, then click **Reload Window** in the notification that follows.
 Turning it off and reloading puts Antigravity back in the primary side bar.
 
 ## Caveats

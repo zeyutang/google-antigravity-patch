@@ -25,7 +25,10 @@ export const SECONDARY = "secondarySidebar";
 
 // The property a moved container entry carries, saying where it was: the
 // location key and the index within it. VS Code reads only id, title, and
-// icon from a container entry, so the property is inert there.
+// icon from a container entry, so the property is inert there. Its name is
+// written into patched installs and does not follow the settings prefix: a
+// renamed MARK would read an install patched under the old one as native,
+// and never move it back.
 export const MARK = "googleAntigravityPatch";
 
 export type SideBarState =

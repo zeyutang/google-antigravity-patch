@@ -35,9 +35,9 @@
   ],
   "contributes": {
     "configuration": {
-      "title": "Google Antigravity Patch",
+      "title": "Antigravity Patch",
       "properties": {
-        "googleAntigravityPatch.secondarySideBar": {
+        "antigravityPatch.secondarySideBar": {
           "type": "boolean",
           "default": false,
           "scope": "application",

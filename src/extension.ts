@@ -10,11 +10,11 @@ import { ANTIGRAVITY_ID, Install, findInstalls } from "./antigravity";
 import { deleteScannerCaches, userDataDir } from "./scannerCache";
 import { SideBarState, manifestState, reconcile } from "./sideBar";
 
-const SETTING = "googleAntigravityPatch.secondarySideBar";
+const SETTING = "antigravityPatch.secondarySideBar";
 
 // globalState key for the warnings shown once (per VS Code version, per
 // Antigravity version) rather than at every startup.
-const WARNED_KEY = "googleAntigravityPatch.warned";
+const WARNED_KEY = "antigravityPatch.warned";
 
 // A settings change runs the pass almost at once, folding a burst of events
 // into one. An update extracts its version folder over several events, so a
