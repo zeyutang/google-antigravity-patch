@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.2
 
 - Settings move to the `antigravityPatch.*` prefix, listed as Antigravity Patch
 - New `antigravityPatch.attachSelection` setting sends the editor selection with your next chat message
