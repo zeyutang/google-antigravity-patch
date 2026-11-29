@@ -65,6 +65,7 @@
     "watch": "tsc -watch -p ./",
     "check": "npm run compile && node scripts/check.mjs",
     "smoke": "npm run compile && node scripts/smoke.mjs",
+    "probe": "npm run compile && node scripts/frame-hold-probe.mjs",
     "vscode:prepublish": "npm run compile",
     "vscode:uninstall": "node ./out/uninstall.js"
   },
