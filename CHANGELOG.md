@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.3
 
 - New `antigravityPatch.commentsFollowConversation` setting moves comments left in the editor to the conversation on screen
 - Switching back to Antigravity no longer flashes a shrunken copy of its chat (always applied)
