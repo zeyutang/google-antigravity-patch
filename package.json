@@ -2,7 +2,7 @@
   "name": "google-antigravity-patch",
   "displayName": "Google Antigravity Patch",
   "description": "Patch the Google Antigravity extension for VS Code with settings that change its native behavior, such as moving its interface to a tab in the secondary side bar or attaching the editor selection to chat messages.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "zeyutang",
   "icon": "icon.png",
   "license": "MIT",
