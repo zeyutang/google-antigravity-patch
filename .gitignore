@@ -4,3 +4,6 @@ out/
 .vscode/
 .vscode-test/
 .DS_Store
+.markdownlint.jsonc
+.prettierignore
+.vscodeignore
