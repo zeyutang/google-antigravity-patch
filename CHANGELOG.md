@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.4
 
 - Changes that need no window reload offer Restart Extensions instead
 - Turning on a chat setting needs no refresh once Antigravity has restarted with the patch
