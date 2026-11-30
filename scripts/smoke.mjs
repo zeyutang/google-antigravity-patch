@@ -27,10 +27,15 @@ Module._resolveFilename = function (request, ...rest) {
     ? SHIM
     : resolveFilename.call(this, request, ...rest);
 };
-const { state: editor } = require(SHIM);
+const {
+  state: editor,
+  TabInputCustom,
+  TabInputText,
+  TabInputWebview,
+} = require(SHIM);
 const extension = require("../out/extension.js");
 const side = require("../out/sideBar.js");
-const { API_SLOT, apiHookState } = require("../out/apiHook.js");
+const { API_SLOT, apiHookState, setApiHook } = require("../out/apiHook.js");
 const { NATIVE, reconcile } = require("../out/install.js");
 const { NOTE } = require("../out/chat.js");
 const { findInstalls } = require("../out/antigravity.js");
@@ -73,7 +78,11 @@ function nativeBytes(source) {
     stripped,
     manifest: fs.readFileSync(path.join(dir, "package.json")),
     host,
-    held: Buffer.from(setFrameHold(host.toString("latin1"), true), "latin1"),
+    // In the order a pass splices them.
+    rest: Buffer.from(
+      setFrameHold(setApiHook(host.toString("latin1"), true), true),
+      "latin1",
+    ),
   };
 }
 
@@ -130,9 +139,9 @@ const sameFiles = (version, host) =>
 // them.
 const identical = (version) => sameFiles(version, native.host);
 // Both files as this extension keeps them with every setting off: the
-// manifest Antigravity's own, and the host code with only the frame hold,
-// which takes no setting.
-const atRest = (version) => sameFiles(version, native.held);
+// manifest Antigravity's own, and the host code with only the API hook and
+// the frame hold, which take no setting.
+const atRest = (version) => sameFiles(version, native.rest);
 
 // Activates the extension as a window starting would, after the previous
 // activation's subscriptions (watchers and timers) are gone. globalState
@@ -382,25 +391,61 @@ async function scenarios() {
   load("1.0.0");
 
   console.log("-- off by default");
+  editor.answer = "Restart Extensions";
   const ms = start();
   let messages = drain();
   check(
     atRest("1.0.0"),
-    `activation with the settings off writes only the frame hold (${ms.toFixed(1)} ms)`,
+    `activation with the settings off writes only the API hook and the frame hold (${ms.toFixed(1)} ms)`,
   );
   check(
     messages.length === 1 &&
-      /stops flashing when you switch back to it after a window reload/.test(
+      /stops flashing when you switch back to it after extensions restart/.test(
         messages[0].msg,
-      ),
-    `one reload offer, as the window runs Antigravity without the hold: ${texts(messages)}`,
+      ) &&
+      messages[0].items[0] === "Restart Extensions",
+    `one offer to restart extensions, as the window runs Antigravity without the hold: ${texts(messages)}`,
   );
+  await sleep(10);
+  check(
+    editor.commands.includes("workbench.action.restartExtensionHost"),
+    "Restart Extensions runs workbench.action.restartExtensionHost",
+  );
+  editor.answer = undefined;
+  editor.commands.length = 0;
   load("1.0.0");
-  start(); // the window after that reload
+  start(); // the window after that restart
   check(
     drain().length === 0 && atRest("1.0.0"),
-    "a window that loaded the hold writes and offers nothing",
+    "a window that loaded them writes and offers nothing",
   );
+  {
+    // That restart had Antigravity build its comment manager with the hook.
+    const chat = fakeChat("/c/A");
+    globalThis[Symbol.for(API_SLOT)] = chat.manager;
+    try {
+      start();
+      await setSetting(true, SELECTION);
+      select(2, 0, 3, 0);
+      await sleep(400);
+      const lines = JSON.stringify(chat.pending("A").map((c) => c.lines));
+      check(
+        drain().length === 0 && lines === "[[2,3]]",
+        `then turning on attachSelection applies at once, with no refresh: ${lines}`,
+      );
+      await setSetting(false, SELECTION);
+      await sleep(900); // the chat reports the delete first
+      check(
+        chat.pending("A").length === 0 &&
+          drain().length === 0 &&
+          atRest("1.0.0"),
+        "and turning it off takes its comment out and leaves the hook on disk",
+      );
+    } finally {
+      delete globalThis[Symbol.for(API_SLOT)];
+      editor.editor = undefined;
+    }
+  }
 
   console.log("-- turning it on");
   editor.answer = "Reload Window";
@@ -449,7 +494,7 @@ async function scenarios() {
   await setSetting(false);
   check(
     atRest("1.0.0"),
-    "the manifest is Antigravity's again, the host code its own with the frame hold",
+    "the manifest is Antigravity's again, the host code its own with the API hook and the frame hold",
   );
   messages = drain();
   check(
@@ -497,14 +542,30 @@ async function scenarios() {
     drain().length === 0,
     "no offer while the window still shows the old version in the secondary side bar",
   );
-  // A host restart reuses the manifest VS Code scanned while installing.
+  await setSetting(true, SELECTION);
+  messages = drain();
+  check(
+    hookOf("1.1.0") === "on" &&
+      messages.length === 1 &&
+      /takes the editor selection into its chat after a window reload/.test(
+        messages[0].msg,
+      ) &&
+      messages[0].items[0] === "Reload Window",
+    `with the update waiting, the hook offers a window reload, since a restart would start 1.0.0 again: ${texts(messages)}`,
+  );
+  await setSetting(false, SELECTION);
+  drain();
+  // The restart VS Code offers for the update starts 1.1.0 with the manifest
+  // it scanned while installing it.
   load("1.1.0", JSON.parse(native.manifest.toString("utf8")));
   start();
   messages = drain();
   check(
     messages.length === 1 &&
-      /to a tab in the secondary side bar/.test(messages[0].msg),
-    `a host restart on the install-time manifest brings an offer: ${texts(messages)}`,
+      /to a tab in the secondary side bar after a window reload/.test(
+        messages[0].msg,
+      ),
+    `VS Code's restart for the update, on the install-time manifest, brings an offer: ${texts(messages)}`,
   );
 
   console.log("-- a write that fails");
@@ -550,39 +611,89 @@ async function scenarios() {
       /v1\.2\.0 has no view container/.test(messages[0].msg),
     `one warning: ${texts(messages)}`,
   );
-  check(hostOf("1.2.0") === "off", "and its host code stays native");
+  check(hostOf("1.2.0") === "off", "and its host code gets no side bar seed");
   stop();
   fs.rmSync(folder("1.2.0"), { recursive: true });
 
-  console.log("-- attaching the selection, before a reload");
+  console.log("-- attaching the selection, before a restart");
   load("1.1.0");
   editor.settings[SETTING] = true;
   start();
   await sleep(2600); // past the settle delay of the folder removed above
   drain();
+  check(
+    hookOf("1.1.0") === "on",
+    "the API hook is on disk with both chat settings off",
+  );
   await setSetting(true, SELECTION);
   await sleep(50);
-  check(hookOf("1.1.0") === "on", "the API hook is written");
   messages = drain();
   check(
     messages.length === 1 &&
-      /takes the editor selection into its chat after a window reload/.test(
+      /takes the editor selection into its chat after extensions restart/.test(
         messages[0].msg,
-      ),
-    `one reload offer, as the window runs Antigravity without the hook: ${texts(messages)}`,
+      ) &&
+      messages[0].items[0] === "Restart Extensions",
+    `one offer to restart extensions, as this window's Antigravity started before the hook was written: ${texts(messages)}`,
   );
   await setSetting(true, FOLLOW);
   messages = drain();
   check(
     messages.length === 1 &&
-      /takes the editor selection into its chat and moves editor comments to the conversation on screen after a window reload/.test(
+      /takes the editor selection into its chat and moves editor comments to the conversation on screen after extensions restart/.test(
         messages[0].msg,
       ),
     `turning following on too names both: ${texts(messages)}`,
   );
+  const offerWith = async (tabs) => {
+    editor.tabs = tabs;
+    await setSetting(true, FOLLOW); // a pass, with nothing else changed
+    return drain();
+  };
+  check(
+    (await offerWith([new TabInputText(FILE)])).length === 0,
+    "a text editor's tab changes nothing",
+  );
+  messages = await offerWith([
+    new TabInputText(FILE),
+    new TabInputWebview("mainThreadWebview-markdown.preview"),
+  ]);
+  check(
+    messages.length === 1 &&
+      /moves editor comments to the conversation on screen after a window reload/.test(
+        messages[0].msg,
+      ) &&
+      messages[0].items[0] === "Reload Window",
+    `a webview panel in an editor tab, which a restart would leave stale, makes it a window reload: ${texts(messages)}`,
+  );
+  messages = await offerWith([]);
+  check(
+    messages.length === 1 && messages[0].items[0] === "Restart Extensions",
+    `once the tab is closed, a restart again: ${texts(messages)}`,
+  );
+  messages = await offerWith([
+    new TabInputCustom(FILE, "antigravity.artifactEditor"),
+  ]);
+  check(
+    messages.length === 1 && messages[0].items[0] === "Reload Window",
+    `so does a custom editor, such as Antigravity's artifact viewer: ${texts(messages)}`,
+  );
+  editor.tabs = [];
+  await setSetting(false); // the side bar, back to the primary side bar
+  messages = drain();
+  check(
+    messages.length === 1 &&
+      /moves back to the primary side bar and takes the editor selection into its chat and moves editor comments to the conversation on screen after a window reload/.test(
+        messages[0].msg,
+      ) &&
+      messages[0].items[0] === "Reload Window",
+    `with the side bar pending too, one window reload covers every change: ${texts(messages)}`,
+  );
+  await setSetting(true);
+  drain();
   editor.settings[FOLLOW] = false;
 
-  console.log("-- attaching the selection, in the reloaded window");
+  console.log("-- attaching the selection, after the restart");
   const chat = fakeChat("/c/A");
   const ours = (id) =>
     chat.pending(id).filter((c) => c.id.startsWith("antigravity-patch-"));
@@ -684,7 +795,7 @@ async function scenarios() {
       chat.where(kept).join() === "B",
       `turning it on moves the comment to the conversation on screen: ${chat.where(kept)}`,
     );
-    check(drain().length === 0, "with no reload, the hook already running");
+    check(drain().length === 0, "with no refresh, the hook already running");
     chat.go("/c/A");
     await sleep(700);
     check(
@@ -761,11 +872,10 @@ async function scenarios() {
         chat.where(mine).join() === "B",
       `the user's own comments stay: ${JSON.stringify(chat.pending("A").map((c) => c.id))}, ${chat.where(mine)}`,
     );
-    check(hookOf("1.1.0") === "on", "the hook stays while following is on");
     await setSetting(false, FOLLOW);
     await sleep(100);
-    check(hookOf("1.1.0") === "off", "the API hook comes off the disk");
-    check(drain().length === 0, "and nothing asks for a reload");
+    check(hookOf("1.1.0") === "on", "the API hook stays on disk, inert");
+    check(drain().length === 0, "and nothing asks for a refresh");
     chat.take();
     select(4, 0, 5, 2);
     chat.go("/c/A");
@@ -780,14 +890,13 @@ async function scenarios() {
   }
 
   console.log("-- the uninstall hook");
-  editor.settings[SELECTION] = true;
   start();
   check(
     hookOf("1.1.0") === "on" &&
       frameHoldState(
         fs.readFileSync(path.join(folder("1.1.0"), native.hostFile), "latin1"),
       ) === "on",
-    "1.1.0 carries the API hook and the frame hold before the uninstall hook runs",
+    "1.1.0 carries the API hook and the frame hold, both chat settings off, before the uninstall hook runs",
   );
   stop();
   check(stateOf("1.1.0") === "on", "1.1.0 carries the patch before the hook");

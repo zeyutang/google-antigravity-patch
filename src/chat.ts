@@ -570,7 +570,7 @@ class ChatRuntime {
           commentsStateJson: cleaned,
         });
       } catch {
-        // the chat keeps them until the window reloads
+        // the chat keeps them until its view is made again
       }
     }
   }
@@ -595,8 +595,8 @@ class ChatRuntime {
 }
 
 // Starts, steers and stops the run with the settings, once Antigravity has
-// made its manager, and tells whether this window needs a reload to run the
-// hook.
+// made its manager, and tells whether Antigravity has to read its host code
+// again, hook included, before the settings can apply in this window.
 export class ChatPatch implements vscode.Disposable {
   private runtime: ChatRuntime | undefined;
   private wanted: Behaviors = { selection: false, follow: false };
@@ -607,7 +607,7 @@ export class ChatPatch implements vscode.Disposable {
 
   constructor(private readonly onSettled: () => void) {}
 
-  get needsReload(): boolean {
+  get needsRefresh(): boolean {
     return (
       (this.wanted.selection || this.wanted.follow) &&
       !this.runtime &&

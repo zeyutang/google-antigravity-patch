@@ -6,6 +6,13 @@
 // manager, as its constructor starts, in a global slot that chat.ts reads. It
 // stores a reference and nothing more, so Antigravity runs exactly as before.
 //
+// It goes in whenever this extension runs, as the frame hold does, whether
+// or not a setting uses it: Antigravity builds the manager once, as it
+// activates, so a hook written only when a setting is turned on would wait
+// for Antigravity to start again. Written always, it is running by the time
+// a setting is turned on, once Antigravity has started after the first pass.
+// The uninstall hook takes it off.
+//
 // No vscode import, so the uninstall hook can use it from plain Node.
 
 export const API_SLOT = "antigravityPatch.commentsManager";

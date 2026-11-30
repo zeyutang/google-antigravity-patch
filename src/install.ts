@@ -18,7 +18,7 @@ import {
 
 export interface Wanted {
   sideBar: boolean; // antigravityPatch.secondarySideBar
-  hook: boolean; // attachSelection or commentsFollowConversation, see chat.ts
+  hook: boolean; // on while this extension is installed, see apiHook.ts
   frameHold: boolean; // on while this extension is installed, see frameHold.ts
 }
 
@@ -115,8 +115,8 @@ export function reconcile(
   const state = manifestState(manifest);
 
   // The side bar seed follows the container, seeded exactly while this patch
-  // holds it in the secondary side bar, the API hook follows the settings
-  // that use it, and the frame hold follows wanted.frameHold.
+  // holds it in the secondary side bar, and the API hook and the frame hold
+  // follow wanted.hook and wanted.frameHold.
   // The code is spliced as latin1, one char per byte, so every byte the
   // splices do not touch is written back as it was.
   const hostPath = hostFile(dir, manifest);

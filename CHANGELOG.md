@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Changes that need no window reload offer Restart Extensions instead
+- Turning on a chat setting needs no refresh once Antigravity has restarted with the patch
+
 ## 0.0.3
 
 - New `antigravityPatch.commentsFollowConversation` setting moves comments left in the editor to the conversation on screen

@@ -38,16 +38,18 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 
 ### Get Antigravity Patched
 
+- After the install, click Restart Extensions in the notification that follows.
+  That stops the view switch flash, which needs nothing turned on, and from then on `attachSelection` and `commentsFollowConversation` apply at once when you turn them on or off.
 - Turn on `antigravityPatch.secondarySideBar` in VS Code Settings, then click Reload Window in the notification that follows.
   Turning it off and reloading puts Antigravity back in the primary side bar.
-- Turn on `antigravityPatch.attachSelection` the same way, and whatever you select in the editor goes with your next message to Antigravity, with no shortcut.
+- Turn on `antigravityPatch.attachSelection`, and whatever you select in the editor goes with your next message to Antigravity, with no shortcut.
   The chat shows it as a pending comment on the selected lines, as the gutter's + button would.
-- Turn on `antigravityPatch.commentsFollowConversation` the same way, and the comments you leave in the editor move to whichever conversation the chat shows, so they go with your next message wherever you send it.
-- The view switch flash needs nothing turned on: click Reload Window in the notification that follows the install.
+- Turn on `antigravityPatch.commentsFollowConversation`, and the comments you leave in the editor move to whichever conversation the chat shows, so they go with your next message wherever you send it.
 
 ## Caveats
 
-- An Antigravity update runs as shipped until the next window reload, which a notification offers.
+- While an editor tab shows a webview, such as a Markdown preview, notifications offer Reload Window instead of Restart Extensions, which would leave that tab stale.
+- An Antigravity update can take one more refresh after its own, which a notification offers.
 - `secondarySideBar` needs VS Code 1.106 or later.
 - Dragging Antigravity elsewhere overrides `secondarySideBar` until you choose Reset Location in its context menu.
 - With `attachSelection`, a selection goes with every message until you clear it or delete its comment in the chat.

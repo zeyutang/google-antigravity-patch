@@ -1,15 +1,33 @@
 // Stand-in for the "vscode" module, so the compiled extension runs in plain
 // Node (scripts/smoke.mjs). It implements only the surface out/extension.js
 // touches. Through `state` the test plays the editor: it sets the version,
-// the settings, the loaded Antigravity, the active text editor, and the
-// answer to a notification, and reads back the messages shown and the
-// commands run.
+// the settings, the loaded Antigravity, the active text editor, the inputs
+// of the open editor tabs, and the answer to a notification, and reads back
+// the messages shown and the commands run.
+
+class TabInputText {
+  constructor(uri) {
+    this.uri = uri;
+  }
+}
+class TabInputCustom {
+  constructor(uri, viewType) {
+    this.uri = uri;
+    this.viewType = viewType;
+  }
+}
+class TabInputWebview {
+  constructor(viewType) {
+    this.viewType = viewType;
+  }
+}
 
 const state = {
   version: "1.148.0",
   settings: {},
   loaded: undefined, // { extensionUri: { fsPath }, packageJSON }
   editor: undefined, // { document, selection }, see smoke.mjs
+  tabs: [], // the input of each open editor tab, in one group
   answer: undefined, // what the next information message resolves to
   messages: [], // { kind, msg, items }
   commands: [],
@@ -50,6 +68,9 @@ module.exports = {
     return state.version;
   },
   Range,
+  TabInputText,
+  TabInputCustom,
+  TabInputWebview,
   workspace: {
     getConfiguration: () => ({
       get: (key, fallback) =>
@@ -74,6 +95,11 @@ module.exports = {
       listen(state.selectionListeners, fn),
     onDidChangeActiveTextEditor: (fn) =>
       listen(state.activeEditorListeners, fn),
+    tabGroups: {
+      get all() {
+        return [{ tabs: state.tabs.map((input) => ({ input })) }];
+      },
+    },
     showInformationMessage: show("info"),
     showWarningMessage: show("warn"),
     showErrorMessage: show("error"),

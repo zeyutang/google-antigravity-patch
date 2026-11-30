@@ -1,9 +1,12 @@
 // Activation: keeps every Antigravity install in step with the settings, at
 // startup, on a settings change, and when an Antigravity update lands, and
-// offers the window reload a change needs: VS Code reads view containers from
-// the manifests it scans when a window starts, and Antigravity's host code
-// runs as loaded then. The frame hold (frameHold.ts) takes no setting and
-// goes in whenever this extension runs.
+// offers the lightest refresh that brings a change into this window
+// (refresh.ts): a window reload for a view container moved in a manifest, a
+// restart of extensions for Antigravity's host code, and none for a chat
+// setting whose hook already runs. The frame hold (frameHold.ts) and the API
+// hook (apiHook.ts) take no setting and go in whenever this extension runs,
+// so the restart that brings in the hold brings in the hook too, and a chat
+// setting turned on after it applies at once.
 
 import * as fs from "fs";
 import * as path from "path";
@@ -12,6 +15,7 @@ import { ANTIGRAVITY_ID, Install, findInstalls } from "./antigravity";
 import { ChatPatch } from "./chat";
 import { FrameHoldState } from "./frameHold";
 import { diskFrameHoldState, diskHookState, reconcile } from "./install";
+import { Refresh, lightest, offer } from "./refresh";
 import { deleteScannerCaches, userDataDir } from "./scannerCache";
 import { SideBarState, manifestState } from "./sideBar";
 
@@ -86,15 +90,15 @@ function watchRoot(root: string, onChange: () => void): vscode.Disposable {
 class Patch implements vscode.Disposable {
   private readonly subscriptions: vscode.Disposable[];
   private timer: ReturnType<typeof setTimeout> | undefined;
-  // What the last reload offer named, so a pass that finds the same reload
-  // pending does not ask again.
+  // What the last offer named and the refresh it offered, so a pass that
+  // finds the same changes pending does not ask again.
   private offered: string | undefined;
   private readonly errors = new Set<string>();
   private readonly chat: ChatPatch;
   // The frame hold in the host code this window's Antigravity runs: what the
   // disk held when this extension activated, before its first pass, since
   // Antigravity loads its code as it activates, at startup like this one.
-  // Should it load after that pass, the offer asks for a reload it does not
+  // Should it load after that pass, the offer asks for a refresh it does not
   // need.
   private readonly holdLoaded: FrameHoldState | undefined;
 
@@ -156,7 +160,7 @@ class Patch implements vscode.Disposable {
       try {
         const pass = reconcile(
           install.dir,
-          { sideBar: on, hook: selection || follow, frameHold: true },
+          { sideBar: on, hook: true, frameHold: true },
           dropCache,
         );
         if (on && pass.state === "missing") {
@@ -178,20 +182,23 @@ class Patch implements vscode.Disposable {
       }
     }
     this.chat.update({ selection, follow });
-    this.offerReload(installs);
+    this.offerRefresh(installs);
   }
 
-  // Offers a reload when the window runs Antigravity otherwise than its next
-  // reload will: shown elsewhere, without the hook the chat settings need, or
-  // without the frame hold. The window shows the manifest it scanned at
-  // startup, which the extensions API returns as packageJSON. The reload
-  // starts the loaded folder unless an update has replaced it (the old folder
-  // then pending removal), and then the newest. A host restart after an
-  // update reuses the manifest VS Code scanned while installing it, before
-  // this patch ran, so the pass the restart brings finds the difference and
-  // offers again. A hook the window runs but the disk no longer holds needs
-  // no reload: with the setting off, nothing uses it.
-  private offerReload(installs: Install[]): void {
+  // Offers a refresh when the window runs Antigravity otherwise than its next
+  // start will: shown elsewhere, which takes a window reload, or without the
+  // hook the chat settings need or the frame hold, both in its host code,
+  // which takes a restart of extensions. The window shows the manifest it
+  // scanned at startup, which the extensions API returns as packageJSON. Its
+  // next start uses the loaded folder unless an update has replaced it (the
+  // old folder then pending removal), and then the newest, which a window
+  // reload starts but a restart of extensions does not (see refresh.ts). The
+  // restart VS Code itself offers for an update does start the newest, with
+  // the manifest it scanned while installing it, before this patch ran, so
+  // the pass that restart brings finds the difference and offers a reload.
+  // The hook is named only while a chat setting is on: without one, nothing
+  // uses it, and it comes in with the next start of Antigravity.
+  private offerRefresh(installs: Install[]): void {
     const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
     if (!loaded) return;
     const loadedDir = path.resolve(loaded.extensionUri.fsPath);
@@ -199,46 +206,51 @@ class Patch implements vscode.Disposable {
       installs.find((install) => path.resolve(install.dir) === loadedDir) ??
       installs[0];
     if (!next) return;
-    const changes: string[] = [];
+    const changes: { text: string; needs: Refresh }[] = [];
     const now = inSecondary(manifestState(loaded.packageJSON));
     const after = inSecondary(diskState(next.dir));
     if (now !== after) {
-      changes.push(
-        after
+      changes.push({
+        text: after
           ? "moves to a tab in the secondary side bar"
           : "moves back to the primary side bar",
-      );
+        needs: "window",
+      });
     }
-    if (this.chat.needsReload && diskHookState(next.dir) === "on") {
+    if (this.chat.needsRefresh && diskHookState(next.dir) === "on") {
       const settings = vscode.workspace.getConfiguration();
       if (settings.get<boolean>(SELECTION, false)) {
-        changes.push("takes the editor selection into its chat");
+        changes.push({
+          text: "takes the editor selection into its chat",
+          needs: "extensions",
+        });
       }
       if (settings.get<boolean>(FOLLOW, false)) {
-        changes.push("moves editor comments to the conversation on screen");
+        changes.push({
+          text: "moves editor comments to the conversation on screen",
+          needs: "extensions",
+        });
       }
     }
     if (this.holdLoaded === "off" && diskFrameHoldState(next.dir) === "on") {
-      changes.push("stops flashing when you switch back to it");
+      changes.push({
+        text: "stops flashing when you switch back to it",
+        needs: "extensions",
+      });
     }
-    const pending = changes.join(" and ");
-    if (!pending) {
+    if (changes.length === 0) {
       this.offered = undefined;
       return;
     }
-    if (this.offered === pending) return;
-    this.offered = pending;
-    const reload = "Reload Window";
-    void vscode.window
-      .showInformationMessage(
-        `Google Antigravity Patch: Antigravity ${pending} after a window reload.`,
-        reload,
-      )
-      .then((choice) => {
-        if (choice === reload) {
-          void vscode.commands.executeCommand("workbench.action.reloadWindow");
-        }
-      });
+    const pending = changes.map((change) => change.text).join(" and ");
+    const refresh = lightest(
+      changes.map((change) => change.needs),
+      path.resolve(next.dir) === loadedDir,
+    );
+    const key = `${refresh} ${pending}`;
+    if (this.offered === key) return;
+    this.offered = key;
+    offer(`Google Antigravity Patch: Antigravity ${pending}`, refresh);
   }
 
   private warnOnce(key: string, text: string): void {

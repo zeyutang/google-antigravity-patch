@@ -1,6 +1,7 @@
 // Checks the patch against an Antigravity install, on a copy in a temporary
-// folder, so the install itself is never touched: the settings and the frame
-// hold apply, alone and together, a second pass changes nothing, the patched
+// folder, so the install itself is never touched: everything applies
+// together, in the state every setting off leaves (the API hook and the
+// frame hold), and the hold alone, a second pass changes nothing, the patched
 // host code still compiles, its naming object reads "auxiliarybar", its
 // CommentsManager constructor opens with the API hook, and the chat frame's
 // tag is followed by the frame hold, and taking it all off gives back the
@@ -23,7 +24,7 @@ const hold = require("../out/frameHold.js");
 const { NATIVE, reconcile } = require("../out/install.js");
 
 const ALL = { sideBar: true, hook: true, frameHold: true };
-const HOOK_ONLY = { sideBar: false, hook: true, frameHold: false };
+const AT_REST = { sideBar: false, hook: true, frameHold: true }; // every setting off
 const HOLD_ONLY = { sideBar: false, hook: false, frameHold: true };
 
 let failures = 0;
@@ -197,10 +198,13 @@ function main(source) {
 
     check(!reconcile(tmp, ALL).wrote, "a second apply changes nothing");
 
-    const only = reconcile(tmp, HOOK_ONLY);
+    const rest = reconcile(tmp, AT_REST);
     check(
-      only.state === "off" && only.host === "off" && only.hook === "on",
-      `the hook alone: manifest ${only.state}, seed ${only.host}, hook ${only.hook}`,
+      rest.state === "off" &&
+        rest.host === "off" &&
+        rest.hook === "on" &&
+        rest.frameHold === "on",
+      `every setting off: manifest ${rest.state}, seed ${rest.host}, hook ${rest.hook}, hold ${rest.frameHold}`,
     );
     check(
       read(manifestFile).equals(original[manifestFile]),
@@ -208,9 +212,9 @@ function main(source) {
     );
     try {
       new vm.Script(host(), { filename: hostFile });
-      check(true, "host code with the hook alone compiles");
+      check(true, "host code with every setting off compiles");
     } catch (err) {
-      check(false, `host code with the hook alone compiles: ${err.message}`);
+      check(false, `host code with every setting off compiles: ${err.message}`);
     }
 
     const alone = reconcile(tmp, HOLD_ONLY);
