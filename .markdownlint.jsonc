@@ -1,4 +1,0 @@
-{
-  "MD013": false, // line-length: prose is one sentence per line, never column-wrapped
-  "MD060": false, // table-column-style: Prettier owns table padding
-}
