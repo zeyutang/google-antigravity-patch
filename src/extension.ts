@@ -11,7 +11,12 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { ANTIGRAVITY_ID, Install, findInstalls } from "./antigravity";
+import {
+  ANTIGRAVITY_ID,
+  Install,
+  findInstalls,
+  installComplete,
+} from "./antigravity";
 import { ChatPatch } from "./chat";
 import { FrameHoldState } from "./frameHold";
 import { diskFrameHoldState, diskHookState, reconcile } from "./install";
@@ -29,8 +34,9 @@ const SETTINGS = [SIDE_BAR, SELECTION, FOLLOW];
 const WARNED_KEY = "antigravityPatch.warned";
 
 // A settings change runs the pass almost at once, folding a burst of events
-// into one. An update extracts its version folder over several events, so a
-// change in an extensions root waits for them to settle.
+// into one. A change in an extensions root waits for its events to settle,
+// since a folder laid down file by file brings several, unless it is an
+// install VS Code has finished, which lands whole (see rootChanged).
 const SETTINGS_DELAY_MS = 100;
 const INSTALL_DELAY_MS = 2000;
 
@@ -70,16 +76,19 @@ function extensionRoots(context: vscode.ExtensionContext): string[] {
   return [...roots].filter((root) => fs.existsSync(root));
 }
 
-// Calls back on a change to an Antigravity version folder or to the list of
-// folders pending removal, which an update of any extension changes, so a
-// restart offered before it gives way to a reload. A root that cannot be
-// watched leaves updates to the next startup or settings change.
-function watchRoot(root: string, onChange: () => void): vscode.Disposable {
+// Calls back with the name of an Antigravity version folder that changed, or
+// of the list of folders pending removal, which an update of any extension
+// changes, so a restart offered before it gives way to a reload. A root that
+// cannot be watched leaves updates to the next startup or settings change.
+function watchRoot(
+  root: string,
+  onChange: (name: string) => void,
+): vscode.Disposable {
   try {
     const watcher = fs.watch(root, (_event, name) => {
       const file = name?.toString();
       if (file?.startsWith(`${ANTIGRAVITY_ID}-`) || file === ".obsolete") {
-        onChange();
+        onChange(file);
       }
     });
     return { dispose: () => watcher.close() };
@@ -102,6 +111,9 @@ class Patch implements vscode.Disposable {
   // Should it load after that pass, the offer asks for a refresh it does not
   // need.
   private readonly holdLoaded: FrameHoldState | undefined;
+  // The installs the last pass found, which tells a version folder that
+  // lands anew from one this window already patched being replaced.
+  private found = new Set<string>();
 
   constructor(private readonly context: vscode.ExtensionContext) {
     // Settles once Antigravity has activated, and then tells whether this
@@ -116,7 +128,7 @@ class Patch implements vscode.Disposable {
       }),
       vscode.extensions.onDidChange(() => this.schedule(INSTALL_DELAY_MS)),
       ...extensionRoots(context).map((root) =>
-        watchRoot(root, () => this.schedule(INSTALL_DELAY_MS)),
+        watchRoot(root, (name) => this.rootChanged(path.resolve(root, name))),
       ),
     ];
     const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
@@ -129,6 +141,19 @@ class Patch implements vscode.Disposable {
   dispose(): void {
     if (this.timer) clearTimeout(this.timer);
     for (const subscription of this.subscriptions) subscription.dispose();
+  }
+
+  // A change in an extensions root. An install VS Code has finished lands
+  // whole (see installComplete), so a version folder that lands anew holding
+  // one is patched at once, and the restart VS Code offers for the update
+  // starts it patched, where a pass after the settle delay lost the race to
+  // a restart clicked sooner. The pass runs here rather than on a timer,
+  // which the list of folders pending removal, rewritten right after, would
+  // push back. Anything else waits for its events to settle, a folder this
+  // window already patched included, since a reinstall replaces it.
+  private rootChanged(dir: string): void {
+    if (!this.found.has(dir) && installComplete(dir)) this.run();
+    else this.schedule(INSTALL_DELAY_MS);
   }
 
   private schedule(delay: number): void {
@@ -157,6 +182,7 @@ class Patch implements vscode.Disposable {
       if (userData) deleteScannerCaches(userData);
     };
     const installs = findInstalls(extensionRoots(this.context));
+    this.found = new Set(installs.map((install) => install.dir));
     for (const install of installs) {
       try {
         const pass = reconcile(

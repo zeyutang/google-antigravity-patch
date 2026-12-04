@@ -50,7 +50,7 @@ Install from the **Open VSX Registry**: [Google Antigravity Patch](https://open-
 
 - While an editor tab shows a webview, such as a Markdown preview, notifications offer Reload Window instead of Restart Extensions, which would leave that tab stale.
 - While any extension's update waits to load, notifications offer Reload Window instead of Restart Extensions, which would leave that update waiting.
-- An Antigravity update can take one more refresh after its own, which a notification offers.
+- With `secondarySideBar` on, an Antigravity update loaded by Restart Extensions takes one more window reload, which a notification offers.
 - `secondarySideBar` needs VS Code 1.106 or later.
 - Dragging Antigravity elsewhere overrides `secondarySideBar` until you choose Reset Location in its context menu.
 - With `attachSelection`, a selection goes with every message until you clear it or delete its comment in the chat.

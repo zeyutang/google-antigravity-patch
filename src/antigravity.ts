@@ -32,6 +32,30 @@ export function readObsolete(root: string): Set<string> {
   }
 }
 
+// The time VS Code writes into an install's package.json
+// (__metadata.installedTimestamp) once every file of it is in place, before
+// it renames the folder into the extensions root, or undefined for a folder
+// without one, as one laid down by other means.
+export function installStamp(dir: string): number | undefined {
+  try {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(dir, "package.json"), "utf8"),
+    ) as { __metadata?: { installedTimestamp?: unknown } } | null;
+    const stamp = manifest?.__metadata?.installedTimestamp;
+    return typeof stamp === "number" ? stamp : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Whether a folder is an Antigravity install VS Code has finished: a version
+// folder carrying its stamp holds every file, since VS Code extracts an
+// install into a hidden folder and renames it into place only after writing
+// the stamp there.
+export function installComplete(dir: string): boolean {
+  return FOLDER_RE.test(path.basename(dir)) && installStamp(dir) !== undefined;
+}
+
 // Numeric, component-wise: as strings "1.9.0" would rank above "1.13.0".
 export function compareVersions(a: string, b: string): number {
   const pa = a.split(".").map((x) => parseInt(x, 10) || 0);

@@ -641,6 +641,106 @@ async function scenarios() {
   stop();
   fs.rmSync(folder("1.2.0"), { recursive: true });
 
+  console.log("-- an update landing as VS Code lays it");
+  // VS Code extracts an install into a hidden folder beside the others,
+  // writes the time of the install into its package.json, and then renames
+  // the folder into place (stamped). A folder laid down by other means, file
+  // by file in place, carries no such time.
+  const land = (version, stamped) => {
+    const manifest = JSON.parse(native.manifest.toString("utf8"));
+    delete manifest.__metadata;
+    if (stamped) manifest.__metadata = { installedTimestamp: Date.now() };
+    const dir = stamped
+      ? path.join(root, `.${version}-extracting`)
+      : folder(version);
+    fs.mkdirSync(path.dirname(path.join(dir, native.hostFile)), {
+      recursive: true,
+    });
+    fs.writeFileSync(path.join(dir, native.hostFile), native.host);
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify(manifest, null, "\t"),
+    );
+    if (stamped) fs.renameSync(dir, folder(version));
+    return manifest;
+  };
+  const holdOf = (version) =>
+    frameHoldState(
+      fs.readFileSync(path.join(folder(version), native.hostFile), "latin1"),
+    );
+  // Every part of the patch on disk, the side bar's included, or none.
+  const patched = (version) =>
+    stateOf(version) === "on" &&
+    hostOf(version) === "on" &&
+    hookOf(version) === "on" &&
+    holdOf(version) === "on";
+  const pristine = (version) =>
+    stateOf(version) === "off" &&
+    hostOf(version) === "off" &&
+    hookOf(version) === "off" &&
+    holdOf(version) === "off";
+  // How long until `ok` holds, polled, or undefined past `limit` ms.
+  const until = async (ok, limit) => {
+    const t0 = performance.now();
+    while (performance.now() - t0 < limit) {
+      if (ok()) return performance.now() - t0;
+      await sleep(10);
+    }
+    return undefined;
+  };
+  load("1.1.0");
+  editor.settings[SETTING] = true;
+  start();
+  await sleep(2600); // past the settle delay of the folder removed above
+  drain();
+  const scanned = land("1.3.0", true);
+  // VS Code then rewrites the list of folders pending removal, here with
+  // the same names, so that 1.1.0 stays installed for what follows.
+  const pending = path.join(root, ".obsolete");
+  fs.writeFileSync(pending, fs.readFileSync(pending));
+  const took = await until(() => holdOf("1.3.0") === "on", 1500);
+  check(
+    took !== undefined && patched("1.3.0"),
+    `a finished install is patched as it lands, not after the settle delay: ${took === undefined ? "not within 1500" : took.toFixed(0)} ms`,
+  );
+  // The restart VS Code offers for the update, clicked right away, starts
+  // the new folder with the manifest it scanned at the install.
+  load("1.3.0", scanned);
+  start();
+  messages = drain();
+  check(
+    messages.length === 1 &&
+      /^Google Antigravity Patch: Antigravity moves to a tab in the secondary side bar after a window reload\.$/.test(
+        messages[0].msg,
+      ),
+    `so that restart starts it with the frame hold and the hook, and only the side bar takes a reload after it: ${texts(messages)}`,
+  );
+  land("1.4.0", false);
+  await sleep(1000);
+  check(
+    pristine("1.4.0"),
+    "a folder laid down in place, with no stamp, waits for the settle delay",
+  );
+  await sleep(1600);
+  check(patched("1.4.0"), "and is patched once its events settle");
+  // A reinstall over a folder this window has patched: VS Code renames the
+  // old folder aside and deletes it, then lands the new one.
+  const aside = `${folder("1.3.0")}.5f3a.vsctmp`;
+  fs.renameSync(folder("1.3.0"), aside);
+  fs.rmSync(aside, { recursive: true });
+  land("1.3.0", true);
+  await sleep(1000);
+  check(
+    pristine("1.3.0"),
+    "a reinstall over a folder this window already patched waits for the settle delay",
+  );
+  await sleep(1600);
+  check(patched("1.3.0"), "and is patched after it");
+  stop();
+  fs.rmSync(folder("1.3.0"), { recursive: true });
+  fs.rmSync(folder("1.4.0"), { recursive: true });
+  drain();
+
   console.log("-- attaching the selection, before a restart");
   load("1.1.0");
   editor.settings[SETTING] = true;

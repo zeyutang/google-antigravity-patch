@@ -23,7 +23,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { compareVersions, readObsolete } from "./antigravity";
+import { compareVersions, installStamp, readObsolete } from "./antigravity";
 
 export type Refresh = "extensions" | "window";
 
@@ -61,17 +61,13 @@ function webviewTabOpen(): boolean {
 // one (anthropic.claude-code-2.1.336-darwin-arm64).
 const VERSION_FOLDER_RE = /^(.+?)-(\d+(?:\.\d+)+)(?:-[a-z][\w-]*)?$/i;
 
-// When VS Code finished installing a folder: the time it writes into the
+// When VS Code finished installing a folder: the stamp it writes into the
 // package.json there, else that file's own time.
 function installedAt(dir: string): number {
-  const manifest = path.join(dir, "package.json");
+  const stamp = installStamp(dir);
+  if (stamp !== undefined) return stamp;
   try {
-    const stamp = (
-      JSON.parse(fs.readFileSync(manifest, "utf8")) as {
-        __metadata?: { installedTimestamp?: unknown };
-      }
-    ).__metadata?.installedTimestamp;
-    return typeof stamp === "number" ? stamp : fs.statSync(manifest).mtimeMs;
+    return fs.statSync(path.join(dir, "package.json")).mtimeMs;
   } catch {
     return 0;
   }
