@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.5
 
 - Notifications offer Reload Window instead of Restart Extensions while any extension's update waits to load
 - An Antigravity update is patched as soon as it installs, so it needs no second restart
