@@ -1,9 +1,10 @@
 // Stand-in for the "vscode" module, so the compiled extension runs in plain
 // Node (scripts/smoke.mjs). It implements only the surface out/extension.js
 // touches. Through `state` the test plays the editor: it sets the version,
-// the settings, the loaded Antigravity, the active text editor, the inputs
-// of the open editor tabs, and the answer to a notification, and reads back
-// the messages shown and the commands run.
+// the settings, the loaded Antigravity, the other extensions this host runs,
+// the active text editor, the inputs of the open editor tabs, and the answer
+// to a notification (a promise holds the click back until it settles), and
+// reads back the messages shown and the commands run.
 
 class TabInputText {
   constructor(uri) {
@@ -26,6 +27,7 @@ const state = {
   version: "1.148.0",
   settings: {},
   loaded: undefined, // { extensionUri: { fsPath }, packageJSON }
+  running: [], // this host's other extensions, as { id, extensionUri: { fsPath } }
   editor: undefined, // { document, selection }, see smoke.mjs
   tabs: [], // the input of each open editor tab, in one group
   answer: undefined, // what the next information message resolves to
@@ -85,6 +87,15 @@ module.exports = {
       id === "google.google-antigravity" && state.loaded
         ? { ...state.loaded, activate: () => Promise.resolve() }
         : undefined,
+    // This host's extensions: Antigravity once loaded, and the others.
+    get all() {
+      return [
+        ...(state.loaded
+          ? [{ id: "google.google-antigravity", ...state.loaded }]
+          : []),
+        ...state.running,
+      ];
+    },
     onDidChange: (fn) => listen(state.extensionListeners, fn),
   },
   window: {

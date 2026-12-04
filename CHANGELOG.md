@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Notifications offer Reload Window instead of Restart Extensions while any extension's update waits to load
+
 ## 0.0.4
 
 - Changes that need no window reload offer Restart Extensions instead

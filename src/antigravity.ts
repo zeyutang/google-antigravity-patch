@@ -17,9 +17,11 @@ export interface Install {
 }
 
 // The extensions root's .obsolete file maps folder names pending deletion to
-// true (an uninstall, or the old version after an update), so a leftover
-// listed there is never patched.
-function readObsolete(root: string): Set<string> {
+// true (an uninstall, the old version after an update, or the newer one
+// after a downgrade), which VS Code deletes at its next launch. A folder
+// listed there is never patched, nor taken for the install an extension
+// starts from next (refresh.ts).
+export function readObsolete(root: string): Set<string> {
   try {
     const raw = JSON.parse(
       fs.readFileSync(path.join(root, ".obsolete"), "utf8"),

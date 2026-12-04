@@ -61,7 +61,7 @@ function diskState(dir: string): SideBarState {
 // from (exact on any fork, remote host, or custom --extensions-dir), and the
 // folder this extension sits in, which covers Antigravity installed but not
 // loaded here. Other products' roots stay out, since this window never loads
-// their copies.
+// their copies. The same roots are read for any extension's update waiting.
 function extensionRoots(context: vscode.ExtensionContext): string[] {
   const roots = new Set<string>();
   const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
@@ -71,8 +71,9 @@ function extensionRoots(context: vscode.ExtensionContext): string[] {
 }
 
 // Calls back on a change to an Antigravity version folder or to the list of
-// folders pending removal. A root that cannot be watched leaves updates to
-// the next startup or settings change.
+// folders pending removal, which an update of any extension changes, so a
+// restart offered before it gives way to a reload. A root that cannot be
+// watched leaves updates to the next startup or settings change.
 function watchRoot(root: string, onChange: () => void): vscode.Disposable {
   try {
     const watcher = fs.watch(root, (_event, name) => {
@@ -195,9 +196,11 @@ class Patch implements vscode.Disposable {
   // reload starts but a restart of extensions does not (see refresh.ts). The
   // restart VS Code itself offers for an update does start the newest, with
   // the manifest it scanned while installing it, before this patch ran, so
-  // the pass that restart brings finds the difference and offers a reload.
-  // The hook is named only while a chat setting is on: without one, nothing
-  // uses it, and it comes in with the next start of Antigravity.
+  // the pass that restart brings finds the difference and offers a reload. A
+  // reload replaces the restart too while any extension's update waits, which
+  // the restart would leave waiting (see refresh.ts). The hook is named only
+  // while a chat setting is on: without one, nothing uses it, and it comes in
+  // with the next start of Antigravity.
   private offerRefresh(installs: Install[]): void {
     const loaded = vscode.extensions.getExtension(ANTIGRAVITY_ID);
     if (!loaded) return;
@@ -243,14 +246,25 @@ class Patch implements vscode.Disposable {
       return;
     }
     const pending = changes.map((change) => change.text).join(" and ");
-    const refresh = lightest(
-      changes.map((change) => change.needs),
-      path.resolve(next.dir) === loadedDir,
-    );
+    const needs = changes.map((change) => change.needs);
+    const reaches = path.resolve(next.dir) === loadedDir;
+    const decide = () => lightest(needs, reaches, extensionRoots(this.context));
+    const refresh = decide();
     const key = `${refresh} ${pending}`;
     if (this.offered === key) return;
     this.offered = key;
-    offer(`Google Antigravity Patch: Antigravity ${pending}`, refresh);
+    // A restart clicked once it no longer serves (see offer) brings a pass at
+    // once, which offers the reload for whatever is pending by then, even
+    // where it offered the same before.
+    offer(
+      `Google Antigravity Patch: Antigravity ${pending}`,
+      refresh,
+      decide,
+      () => {
+        this.offered = undefined;
+        this.schedule(0);
+      },
+    );
   }
 
   private warnOnce(key: string, text: string): void {

@@ -40,10 +40,12 @@ const { NATIVE, reconcile } = require("../out/install.js");
 const { NOTE } = require("../out/chat.js");
 const { findInstalls } = require("../out/antigravity.js");
 const { frameHoldState, setFrameHold } = require("../out/frameHold.js");
+const { updateWaits } = require("../out/refresh.js");
 
 const SETTING = "antigravityPatch.secondarySideBar";
 const SELECTION = "antigravityPatch.attachSelection";
 const FOLLOW = "antigravityPatch.commentsFollowConversation";
+const OWN_ID = "zeyutang.google-antigravity-patch";
 const SUPPORTED = editor.version;
 
 let failures = 0;
@@ -93,6 +95,29 @@ function layInstall(version, manifest = native.manifest) {
   });
   fs.writeFileSync(path.join(dir, "package.json"), manifest);
   fs.writeFileSync(path.join(dir, native.hostFile), native.host);
+}
+
+// When this process started, which stands for the start of the extension
+// host the compiled code runs in.
+const HOST_START = Date.now() - process.uptime() * 1000;
+
+// Any extension's version folder, its manifest carrying the time VS Code
+// writes at the install (`installed`), or nothing of it when that is null,
+// so that the file's own time counts, or no manifest at all when false.
+// Returns the manifest's path.
+function layFolder(dir, installed) {
+  fs.mkdirSync(dir, { recursive: true });
+  const manifest = path.join(dir, "package.json");
+  if (installed === false) return manifest;
+  fs.writeFileSync(
+    manifest,
+    JSON.stringify(
+      installed === null
+        ? {}
+        : { __metadata: { installedTimestamp: installed } },
+    ),
+  );
+  return manifest;
 }
 
 // A user cache under two profiles, in both of VS Code's names for it, and a
@@ -389,6 +414,7 @@ async function scenarios() {
   fs.mkdirSync(path.join(own, "out"), { recursive: true });
   layCaches();
   load("1.0.0");
+  editor.running = [{ id: OWN_ID, extensionUri: { fsPath: own } }];
 
   console.log("-- off by default");
   editor.answer = "Restart Extensions";
@@ -678,6 +704,221 @@ async function scenarios() {
     messages.length === 1 && messages[0].items[0] === "Reload Window",
     `so does a custom editor, such as Antigravity's artifact viewer: ${texts(messages)}`,
   );
+
+  console.log("-- reading an extensions root for an update waiting");
+  {
+    // Lays the folders of one root afresh (see layFolder), lists the ones
+    // pending removal, and asks with this host running the folders given by
+    // id.
+    const scratch = path.join(env, "scratch-root");
+    const waits = (folders, { obsolete = [], running = {} } = {}) => {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      fs.mkdirSync(scratch);
+      for (const [name, installed] of Object.entries(folders)) {
+        layFolder(path.join(scratch, name), installed);
+      }
+      fs.writeFileSync(
+        path.join(scratch, ".obsolete"),
+        JSON.stringify(
+          Object.fromEntries(obsolete.map((name) => [name, true])),
+        ),
+      );
+      const saved = editor.running;
+      editor.running = Object.entries(running).map(([id, name]) => ({
+        id,
+        extensionUri: { fsPath: path.join(scratch, name) },
+      }));
+      try {
+        return updateWaits([scratch]);
+      } finally {
+        editor.running = saved;
+      }
+    };
+    const before = HOST_START - 60_000;
+    const since = Date.now();
+    check(
+      !waits({ "pub.ext-1.0.0": since }),
+      "a first install, with no other folder beside it, is no update",
+    );
+    check(
+      !waits(
+        { "pub.ext-1.0.0": before },
+        {
+          obsolete: ["pub.ext-1.0.0"],
+          running: { "Pub.ext": "pub.ext-1.0.0" },
+        },
+      ),
+      "nor is an uninstall",
+    );
+    check(
+      waits(
+        { "pub.ext-1.9.0": before, "pub.ext-1.13.0": before },
+        { running: { "Pub.ext": "pub.ext-1.9.0" } },
+      ) &&
+        !waits(
+          { "pub.ext-1.9.0": before, "pub.ext-1.13.0": before },
+          { running: { "Pub.ext": "pub.ext-1.13.0" } },
+        ),
+      "in this host, an extension waits while it runs a folder older than its newest, by number (1.13.0 over 1.9.0), its id in any case",
+    );
+    check(
+      waits(
+        { "pub.ext-2.0.0": before, "pub.ext-1.0.0": before },
+        {
+          obsolete: ["pub.ext-2.0.0"],
+          running: { "Pub.ext": "pub.ext-2.0.0" },
+        },
+      ),
+      "a downgrade waits too: the newer folder pending removal is not the newest",
+    );
+    check(
+      !waits(
+        { "pub.ext-1.0.0": before, "pub.ext-2.0.0": since },
+        { obsolete: ["pub.ext-2.0.0"] },
+      ),
+      "in another host, an update taken back leaves the folder from before as the newest, installed before this host started",
+    );
+    check(
+      !waits(
+        { "pub.ext-1.0.0": before, "pub.ext-2.0.0": false },
+        { running: { "pub.ext": "pub.ext-1.0.0" } },
+      ),
+      "a version folder with no manifest is never the newest",
+    );
+    check(
+      waits({
+        "astral-sh.ty-2026.128.0-darwin-arm64": before,
+        "astral-sh.ty-2026.129.0-darwin-arm64": since,
+      }),
+      "a dashed id with a platform suffix reads as one extension",
+    );
+    check(
+      !waits({ "pub.ext-1.0.0": since, "pub.ext-tools-1.1.0": since }),
+      "an id that only starts with another's is another extension",
+    );
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+
+  console.log("-- an extension update waiting");
+  // Another extension's folders beside Antigravity's, as an update leaves
+  // them: the one it replaced, and the new one.
+  const other = (version) =>
+    path.join(root, `anthropic.claude-code-${version}-darwin-arm64`);
+  const reloadOffer = (list) =>
+    list.length === 1 &&
+    /moves editor comments to the conversation on screen after a window reload/.test(
+      list[0].msg,
+    ) &&
+    list[0].items[0] === "Reload Window";
+  const restartOffer = (list) =>
+    list.length === 1 &&
+    /moves editor comments to the conversation on screen after extensions restart/.test(
+      list[0].msg,
+    ) &&
+    list[0].items[0] === "Restart Extensions";
+  messages = await offerWith([]);
+  check(
+    restartOffer(messages),
+    `with no tab open and nothing waiting, a restart: ${texts(messages)}`,
+  );
+  layFolder(other("2.1.335"), HOST_START - 86_400_000);
+  layFolder(other("2.1.336"), Date.now());
+  messages = await offerWith([]);
+  check(
+    reloadOffer(messages),
+    `another host's extension updated since this host started makes it a window reload, which loads the update a restart would leave waiting: ${texts(messages)}`,
+  );
+  layFolder(other("2.1.336"), HOST_START - 60_000);
+  messages = await offerWith([]);
+  check(
+    restartOffer(messages),
+    `updated before this host started, it reads as loaded, a restart (the miss: an update an earlier restart left waiting): ${texts(messages)}`,
+  );
+  const bare = layFolder(other("2.1.336"), null);
+  messages = await offerWith([]);
+  check(
+    reloadOffer(messages),
+    `with no install time in its manifest, the file's own time counts, written since this host started: ${texts(messages)}`,
+  );
+  const long = new Date(HOST_START - 60_000);
+  fs.utimesSync(bare, long, long);
+  messages = await offerWith([]);
+  check(restartOffer(messages), `and written before: ${texts(messages)}`);
+  // This extension updated in turn, its new folder installed even before
+  // this host started.
+  const ownNext = path.join(root, `${OWN_ID}-0.0.1`);
+  layFolder(ownNext, HOST_START - 60_000);
+  messages = await offerWith([]);
+  check(
+    reloadOffer(messages),
+    `this host's own extension running an older folder than installed makes it a window reload, whenever the update landed: ${texts(messages)}`,
+  );
+  editor.running = [{ id: OWN_ID, extensionUri: { fsPath: ownNext } }];
+  layFolder(ownNext, Date.now());
+  messages = await offerWith([]);
+  check(
+    restartOffer(messages),
+    `swapped in at once, as VS Code does for an extension not yet started, it runs its newest folder: a restart, though installed since this host started: ${texts(messages)}`,
+  );
+  editor.running = [{ id: OWN_ID, extensionUri: { fsPath: own } }];
+  fs.rmSync(ownNext, { recursive: true });
+
+  console.log("-- a click on a restart that no longer serves");
+  await offerWith([new TabInputWebview("mainThreadWebview-markdown.preview")]);
+  let click;
+  editor.answer = new Promise((resolve) => (click = resolve));
+  messages = await offerWith([]); // a restart again, its click held back
+  editor.answer = "Reload Window";
+  check(restartOffer(messages), `a restart offered: ${texts(messages)}`);
+  layFolder(other("2.1.336"), Date.now());
+  click("Restart Extensions");
+  await sleep(50);
+  messages = drain();
+  check(
+    !editor.commands.includes("workbench.action.restartExtensionHost") &&
+      reloadOffer(messages),
+    `an update landing before the click: the click restarts nothing and offers a window reload afresh: ${texts(messages)}`,
+  );
+  check(
+    editor.commands.includes("workbench.action.reloadWindow"),
+    "whose button reloads the window",
+  );
+  editor.answer = undefined;
+  editor.commands.length = 0;
+  check(
+    (await offerWith([])).length === 0,
+    "and the pass after it does not offer it again",
+  );
+  fs.rmSync(other("2.1.335"), { recursive: true });
+  fs.rmSync(other("2.1.336"), { recursive: true });
+  editor.answer = new Promise((resolve) => (click = resolve));
+  messages = await offerWith([]);
+  editor.answer = undefined;
+  check(
+    restartOffer(messages),
+    `with nothing waiting, a restart offered again: ${texts(messages)}`,
+  );
+  editor.tabs = [new TabInputCustom(FILE, "antigravity.artifactEditor")];
+  click("Restart Extensions");
+  await sleep(50);
+  messages = drain();
+  check(
+    !editor.commands.includes("workbench.action.restartExtensionHost") &&
+      reloadOffer(messages),
+    `a webview tab opening before the click does the same: ${texts(messages)}`,
+  );
+  editor.answer = new Promise((resolve) => (click = resolve));
+  messages = await offerWith([]);
+  editor.answer = undefined;
+  click("Restart Extensions");
+  await sleep(50);
+  check(
+    restartOffer(messages) &&
+      editor.commands.includes("workbench.action.restartExtensionHost"),
+    `with nothing changed by the click, the click restarts: ${texts(messages)}`,
+  );
+  editor.commands.length = 0;
+
   editor.tabs = [];
   await setSetting(false); // the side bar, back to the primary side bar
   messages = drain();
@@ -921,7 +1162,7 @@ if (!source) {
   env = fs.mkdtempSync(path.join(os.tmpdir(), "gap-smoke-"));
   root = path.join(env, "extensions");
   userData = path.join(env, "user-data");
-  own = path.join(root, "zeyutang.google-antigravity-patch-0.0.0");
+  own = path.join(root, `${OWN_ID}-0.0.0`);
   try {
     native = nativeBytes(path.resolve(source));
     console.log(
